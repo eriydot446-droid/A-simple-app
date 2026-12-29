@@ -1,0 +1,6 @@
+{
+  "name": "Hydrogen",
+  "description": "A luxury warm-ivory and champagne-gold local music and video player with frosted-glass capsules, magnetic dock navigation, wave progress scrubbing, and bass-reactive edge lighting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

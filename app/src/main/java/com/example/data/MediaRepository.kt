@@ -1,0 +1,295 @@
+package com.example.data
+
+import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MediaRepository(
+    private val context: Context,
+    private val database: HydrogenDatabase
+) {
+    private val mediaDao = database.mediaDao()
+    private val settingsDao = database.settingsDao()
+    private val playlistDao = database.playlistDao()
+
+    val allMedia: Flow<List<MediaItemEntity>> = mediaDao.observeAll()
+
+    val settings: Flow<PlayerSettingsEntity> = settingsDao.observeSettings()
+        .map { it ?: PlayerSettingsEntity() }
+
+    val playlists: Flow<List<PlaylistEntity>> = playlistDao.observePlaylists()
+    val playlistCrossRefs: Flow<List<PlaylistTrackCrossRef>> = playlistDao.observeAllCrossRefs()
+
+    val playlistSummaries: Flow<List<PlaylistSummary>> = combine(
+        playlists,
+        playlistCrossRefs,
+        allMedia
+    ) { list, refs, media ->
+        val mediaById = media.associateBy { it.id }
+        list.map { pl ->
+            val items = refs.filter { it.playlistId == pl.id }.mapNotNull { mediaById[it.mediaId] }
+            PlaylistSummary(
+                playlist = pl,
+                trackCount = items.size,
+                coverArtworkPath = items.firstOrNull { !it.artworkPath.isNullOrBlank() }?.artworkPath
+            )
+        }
+    }
+
+    fun observeMediaStoreChanges(): Flow<Unit> = MediaStoreScanner.observeChanges(context)
+
+    /**
+     * Automatically scans local device storage via MediaStore and reconciles the Room cache
+     * while preserving favorites, resume positions, play timestamps, and playlist memberships.
+     */
+    suspend fun syncDeviceMedia(scanAudio: Boolean, scanVideo: Boolean): List<MediaItemEntity> =
+        withContext(Dispatchers.IO) {
+            val currentSettings = settingsDao.getSettings() ?: PlayerSettingsEntity()
+            val excluded = currentSettings.excludedFolderSet
+            val updated = mutableListOf<MediaItemEntity>()
+            if (scanAudio) {
+                val foundAudio = MediaStoreScanner.scanAudio(
+                    context = context,
+                    minDurationMs = currentSettings.minAudioDurationMs,
+                    excludedFolders = excluded
+                )
+                reconcileType(MediaType.AUDIO, foundAudio)
+                updated.addAll(foundAudio)
+            }
+            if (scanVideo) {
+                val foundVideo = MediaStoreScanner.scanVideo(
+                    context = context,
+                    excludedFolders = excluded
+                )
+                reconcileType(MediaType.VIDEO, foundVideo)
+                updated.addAll(foundVideo)
+            }
+            updated
+        }
+
+    /**
+     * Lazily generates and caches thumbnails for video items lacking a cached image,
+     * keeping initial scans near-instant on large device libraries.
+     */
+    suspend fun warmMissingVideoThumbnails() = withContext(Dispatchers.IO) {
+        val videos = mediaDao.getAllByType(MediaType.VIDEO.name)
+        for (video in videos) {
+            if (!video.artworkPath.isNullOrBlank() && File(video.artworkPath).exists()) continue
+            val thumb = MediaStoreScanner.cacheThumbnailIfAvailable(
+                context = context,
+                uri = Uri.parse(video.uri),
+                isVideo = true
+            )
+            if (!thumb.isNullOrBlank()) {
+                mediaDao.updateArtworkPath(video.id, thumb)
+            }
+        }
+    }
+
+    private suspend fun reconcileType(type: MediaType, scanned: List<MediaItemEntity>) {
+        val existingByUri = mediaDao.getAllByType(type.name).associateBy { it.uri }
+        val seenUris = HashSet<String>(scanned.size)
+
+        for (item in scanned) {
+            seenUris.add(item.uri)
+            val existing = existingByUri[item.uri]
+            if (existing == null) {
+                mediaDao.insert(item)
+            } else {
+                val keepCustom = existing.hasCustomMetadata
+                val nextTitle = if (keepCustom) existing.title else item.title
+                val nextArtist = if (keepCustom) existing.artist else item.artist
+                val nextAlbum = if (keepCustom) existing.album else item.album
+                val art = if (keepCustom) existing.artworkPath ?: item.artworkPath else (item.artworkPath ?: existing.artworkPath)
+                if (
+                    existing.title != nextTitle ||
+                    existing.artist != nextArtist ||
+                    existing.album != nextAlbum ||
+                    existing.durationMs != item.durationMs ||
+                    existing.artworkPath != art ||
+                    existing.sizeBytes != item.sizeBytes ||
+                    existing.folderName != item.folderName ||
+                    existing.relativePath != item.relativePath
+                ) {
+                    mediaDao.updateMetadata(
+                        id = existing.id,
+                        title = nextTitle,
+                        artist = nextArtist,
+                        album = nextAlbum,
+                        durationMs = item.durationMs,
+                        artworkPath = art,
+                        sizeBytes = item.sizeBytes,
+                        folderName = item.folderName,
+                        relativePath = item.relativePath
+                    )
+                }
+            }
+        }
+
+        val currentSettings = settingsDao.getSettings()
+        var clearLastId = false
+        for (existing in existingByUri.values) {
+            if (existing.uri !in seenUris) {
+                mediaDao.deleteById(existing.id)
+                existing.artworkPath?.let { path ->
+                    if (!path.startsWith("content://")) {
+                        runCatching { File(path).delete() }
+                    }
+                }
+                if (currentSettings?.lastMediaId == existing.id) {
+                    clearLastId = true
+                }
+            }
+        }
+        if (clearLastId && currentSettings != null) {
+            settingsDao.upsert(currentSettings.copy(lastMediaId = null))
+        }
+    }
+
+    suspend fun toggleFavorite(item: MediaItemEntity) = withContext(Dispatchers.IO) {
+        mediaDao.updateFavorite(item.id, !item.isFavorite)
+    }
+
+    suspend fun recordPlaybackStart(id: Long, positionMs: Long) = withContext(Dispatchers.IO) {
+        mediaDao.updatePlaybackProgress(id, positionMs.coerceAtLeast(0L), System.currentTimeMillis())
+        val current = settingsDao.getSettings() ?: PlayerSettingsEntity()
+        settingsDao.upsert(current.copy(lastMediaId = id))
+    }
+
+    suspend fun savePosition(id: Long, positionMs: Long) = withContext(Dispatchers.IO) {
+        mediaDao.updatePosition(id, positionMs.coerceAtLeast(0L))
+    }
+
+    suspend fun updateCustomMetadata(
+        item: MediaItemEntity,
+        title: String,
+        artist: String,
+        album: String,
+        newCoverUri: Uri?
+    ): String? = withContext(Dispatchers.IO) {
+        var resolvedArtwork = item.artworkPath
+        if (newCoverUri != null) {
+            val savedPath = persistCustomCoverArt(item.id, newCoverUri)
+            if (savedPath != null) {
+                resolvedArtwork = savedPath
+            }
+        }
+        mediaDao.updateEditableMetadata(
+            id = item.id,
+            title = title.trim().ifBlank { item.title },
+            artist = artist.trim().ifBlank { item.artist },
+            album = album.trim().ifBlank { item.album },
+            artworkPath = resolvedArtwork
+        )
+        resolvedArtwork
+    }
+
+    private fun persistCustomCoverArt(mediaId: Long, sourceUri: Uri): String? {
+        return runCatching {
+            val dir = File(context.filesDir, "custom_art").apply { mkdirs() }
+            val target = File(dir, "cover_${mediaId}_${System.currentTimeMillis()}.jpg")
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            if (target.length() > 0L) target.absolutePath else {
+                target.delete()
+                null
+            }
+        }.getOrNull()
+    }
+
+    suspend fun updateCustomMetadata(
+        item: MediaItemEntity,
+        title: String,
+        artist: String,
+        album: String,
+        newCoverUri: Uri?
+    ): String? = withContext(Dispatchers.IO) {
+        var resolvedArtwork = item.artworkPath
+        if (newCoverUri != null) {
+            val savedPath = persistCustomCoverArt(item.id, newCoverUri)
+            if (savedPath != null) {
+                resolvedArtwork = savedPath
+            }
+        }
+        mediaDao.updateEditableMetadata(
+            id = item.id,
+            title = title.trim().ifBlank { item.title },
+            artist = artist.trim().ifBlank { item.artist },
+            album = album.trim().ifBlank { item.album },
+            artworkPath = resolvedArtwork
+        )
+        resolvedArtwork
+    }
+
+    private fun persistCustomCoverArt(mediaId: Long, sourceUri: Uri): String? {
+        return runCatching {
+            val dir = File(context.filesDir, "custom_art").apply { mkdirs() }
+            val target = File(dir, "cover_${mediaId}_${System.currentTimeMillis()}.jpg")
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            if (target.length() > 0L) target.absolutePath else {
+                target.delete()
+                null
+            }
+        }.getOrNull()
+    }
+
+    suspend fun removeFromLibrary(item: MediaItemEntity) = withContext(Dispatchers.IO) {
+        mediaDao.deleteById(item.id)
+        item.artworkPath?.let { path ->
+            if (!path.startsWith("content://")) {
+                runCatching { File(path).delete() }
+            }
+        }
+        val current = settingsDao.getSettings()
+        if (current?.lastMediaId == item.id) {
+            settingsDao.upsert(current.copy(lastMediaId = null))
+        }
+    }
+
+    suspend fun updateSettings(transform: (PlayerSettingsEntity) -> PlayerSettingsEntity) =
+        withContext(Dispatchers.IO) {
+            val current = settingsDao.getSettings() ?: PlayerSettingsEntity()
+            settingsDao.upsert(transform(current))
+        }
+
+    // Playlist operations
+    suspend fun createPlaylist(name: String): Long = withContext(Dispatchers.IO) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return@withContext -1L
+        playlistDao.insertPlaylist(PlaylistEntity(name = clean))
+    }
+
+    suspend fun renamePlaylist(playlistId: Long, newName: String) = withContext(Dispatchers.IO) {
+        val clean = newName.trim()
+        if (clean.isNotEmpty()) {
+            playlistDao.renamePlaylist(playlistId, clean)
+        }
+    }
+
+    suspend fun deletePlaylist(playlistId: Long) = withContext(Dispatchers.IO) {
+        playlistDao.deletePlaylist(playlistId)
+    }
+
+    suspend fun addTrackToPlaylist(playlistId: Long, mediaId: Long) = withContext(Dispatchers.IO) {
+        val pos = playlistDao.nextPosition(playlistId)
+        playlistDao.addTrack(
+            PlaylistTrackCrossRef(playlistId = playlistId, mediaId = mediaId, position = pos)
+        )
+    }
+
+    suspend fun removeTrackFromPlaylist(playlistId: Long, mediaId: Long) = withContext(Dispatchers.IO) {
+        playlistDao.removeTrack(playlistId, mediaId)
+    }
+}

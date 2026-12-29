@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left stylized H pillar -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M39,34L47,30L47,74L39,78Z" />
+    <!-- Right stylized H pillar -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M61,34L69,30L69,74L61,78Z" />
+    <!-- Center luminous play triangle -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M49.5,47L61.5,54L49.5,61Z" />
+    <!-- Orbital ribbon arc -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M28,67C24,59 35,44 54,37C73,30 82,34 80,42C78,50 67,63 48,70C36,74 30,72 28,67Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8" />
+    <!-- Symmetric equalizer bars -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M25,51L25,57M29,47L29,61M33,50L33,58M75,50L75,58M79,47L79,61M83,51L83,57"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+</vector>
