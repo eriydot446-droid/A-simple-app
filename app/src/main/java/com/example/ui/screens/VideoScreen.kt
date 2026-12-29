@@ -768,24 +768,22 @@ private fun CinemaVideoPlayerView(
                         if (pointerCount >= 2 || zoomScale > 1.05f) {
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
-                            if (pointerCount >= 2 || zoomScale > 1.05f) {
-                                val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
-                                if (nextScale != zoomScale || pointerCount >= 2) {
-                                    zoomScale = nextScale
-                                }
-                                if (zoomScale > 1.05f) {
-                                    val maxX = size.width * (zoomScale - 1f) * 0.5f
-                                    val maxY = size.height * (zoomScale - 1f) * 0.5f
-                                    panOffset = Offset(
-                                        x = (panOffset.x + panChange.x).coerceIn(-maxX, maxX),
-                                        y = (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
-                                    )
-                                } else {
-                                    panOffset = Offset.Zero
-                                }
-                                if (pointerCount >= 2) {
-                                    event.changes.forEach { it.consume() }
-                                }
+                            val nextScale = (zoomScale * zoomChange).coerceIn(1f, 4f)
+                            if (nextScale != zoomScale || pointerCount >= 2) {
+                                zoomScale = nextScale
+                            }
+                            if (zoomScale > 1.05f) {
+                                val maxX = size.width * (zoomScale - 1f) * 0.5f
+                                val maxY = size.height * (zoomScale - 1f) * 0.5f
+                                panOffset = Offset(
+                                    x = (panOffset.x + panChange.x).coerceIn(-maxX, maxX),
+                                    y = (panOffset.y + panChange.y).coerceIn(-maxY, maxY)
+                                )
+                            } else {
+                                panOffset = Offset.Zero
+                            }
+                            if (pointerCount >= 2) {
+                                event.changes.forEach { it.consume() }
                             }
                         }
                     } while (event.changes.any { it.pressed })

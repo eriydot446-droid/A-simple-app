@@ -205,46 +205,6 @@ class MediaRepository(
         }.getOrNull()
     }
 
-    suspend fun updateCustomMetadata(
-        item: MediaItemEntity,
-        title: String,
-        artist: String,
-        album: String,
-        newCoverUri: Uri?
-    ): String? = withContext(Dispatchers.IO) {
-        var resolvedArtwork = item.artworkPath
-        if (newCoverUri != null) {
-            val savedPath = persistCustomCoverArt(item.id, newCoverUri)
-            if (savedPath != null) {
-                resolvedArtwork = savedPath
-            }
-        }
-        mediaDao.updateEditableMetadata(
-            id = item.id,
-            title = title.trim().ifBlank { item.title },
-            artist = artist.trim().ifBlank { item.artist },
-            album = album.trim().ifBlank { item.album },
-            artworkPath = resolvedArtwork
-        )
-        resolvedArtwork
-    }
-
-    private fun persistCustomCoverArt(mediaId: Long, sourceUri: Uri): String? {
-        return runCatching {
-            val dir = File(context.filesDir, "custom_art").apply { mkdirs() }
-            val target = File(dir, "cover_${mediaId}_${System.currentTimeMillis()}.jpg")
-            context.contentResolver.openInputStream(sourceUri)?.use { input ->
-                target.outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            } ?: return null
-            if (target.length() > 0L) target.absolutePath else {
-                target.delete()
-                null
-            }
-        }.getOrNull()
-    }
-
     suspend fun removeFromLibrary(item: MediaItemEntity) = withContext(Dispatchers.IO) {
         mediaDao.deleteById(item.id)
         item.artworkPath?.let { path ->

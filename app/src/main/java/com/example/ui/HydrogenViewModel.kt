@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.data.AppIconStyle
@@ -497,6 +499,9 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
             var smoothBass = 0f
+            var lastEmittedPos = -1L
+            var lastEmittedDur = -1L
+            var lastEmittedBass = -1f
             while (isActive) {
                 val ctrl = _controller
                 val playing = ctrl?.isPlaying == true
@@ -505,12 +510,18 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                     val dur = ctrl.duration.takeIf { it > 0L } ?: _uiState.value.durationMs
                     val rawBass = BassEnergyBus.currentEnergy
                     smoothBass += (rawBass - smoothBass) * 0.45f
-                    _uiState.update {
-                        it.copy(
-                            positionMs = pos,
-                            durationMs = dur,
-                            bassEnergy = smoothBass
-                        )
+                    if (smoothBass < 0.004f && rawBass < 0.004f) smoothBass = 0f
+                    if (pos != lastEmittedPos || dur != lastEmittedDur || abs(smoothBass - lastEmittedBass) >= 0.004f) {
+                        lastEmittedPos = pos
+                        lastEmittedDur = dur
+                        lastEmittedBass = smoothBass
+                        _uiState.update {
+                            it.copy(
+                                positionMs = pos,
+                                durationMs = dur,
+                                bassEnergy = smoothBass
+                            )
+                        }
                     }
                     val now = System.currentTimeMillis()
                     if (now - lastSaveWallMs > 3000L && abs(pos - lastSavedPositionMs) > 1500L) {
@@ -526,6 +537,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                     val loopB = snapState.abLoopEndMs
                     if (loopA != null && loopB != null && loopB > loopA + 300L && pos >= loopB) {
                         ctrl.seekTo(loopA)
+                        lastEmittedPos = loopA
                         _uiState.update { it.copy(positionMs = loopA) }
                     }
                     // Automatic pre-end crossfade for audio tracks
@@ -536,6 +548,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                         active != null &&
                         !active.isVideo &&
                         snapState.sleepTimerOption != SleepTimerOption.END_OF_TRACK &&
+                        !snapState.isSleepFadingOut &&
                         ctrl.hasNextMediaItem() &&
                         dur > xfade + 1500L &&
                         autoCrossfadeTriggeredForId != active.id
@@ -549,14 +562,20 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                                 val steps = 10
                                 val stepDelay = (fadeHalf / steps).toLong().coerceAtLeast(25L)
                                 for (i in steps downTo 0) {
+                                    if (!ctrl.isPlaying || _uiState.value.isSleepFadingOut) {
+                                        if (!_uiState.value.isSleepFadingOut) ctrl.volume = 1f
+                                        return@launch
+                                    }
                                     ctrl.volume = (i.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
                                     delay(stepDelay)
                                 }
-                                if (ctrl.hasNextMediaItem()) {
+                                if (ctrl.isPlaying && !_uiState.value.isSleepFadingOut && ctrl.hasNextMediaItem()) {
                                     ctrl.seekToNextMediaItem()
                                     ctrl.play()
+                                    runVolumeFade(ctrl, 0f, 1f, fadeHalf)
+                                } else if (!_uiState.value.isSleepFadingOut) {
+                                    ctrl.volume = 1f
                                 }
-                                runVolumeFade(ctrl, 0f, 1f, fadeHalf)
                             }
                         }
                     }
@@ -828,7 +847,9 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                 val steps = 10
                 val stepDelay = (half / steps).toLong().coerceAtLeast(20L)
                 for (i in steps downTo 0) {
-                    controller.volume = (i.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                    if (!_uiState.value.isSleepFadingOut) {
+                        controller.volume = (i.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                    }
                     delay(stepDelay)
                 }
                 startPlay()
@@ -961,7 +982,12 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun seekTo(positionMs: Long) {
-        val clamped = positionMs.coerceIn(0L, _uiState.value.durationMs.coerceAtLeast(0L))
+        val dur = _uiState.value.durationMs.coerceAtLeast(0L)
+        val clamped = positionMs.coerceIn(0L, dur)
+        val fadeHalf = (_uiState.value.settings.crossfadeMs / 2).coerceAtLeast(300)
+        if (dur - clamped > fadeHalf + 500L) {
+            autoCrossfadeTriggeredForId = null
+        }
         _uiState.update { it.copy(positionMs = clamped) }
         _controller?.seekTo(clamped)
         _uiState.value.activeMedia?.id?.let { id ->
@@ -1041,6 +1067,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                     it.copy(sleepRemainingSec = remaining, isSleepFadingOut = fading)
                 }
                 if (fading) {
+                    crossfadeJob?.cancel()
                     val linear = (remaining.toFloat() / fadeWindow.toFloat()).coerceIn(0f, 1f)
                     // Smooth quadratic/perceptual volume taper
                     val curved = linear * linear
@@ -1454,6 +1481,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
     }
 
     // Video audio & subtitle tracks
+    @OptIn(UnstableApi::class)
     fun refreshAvailableTracks() {
         val ctrl = _controller ?: return
         val audioList = mutableListOf<MediaTrackInfo>()

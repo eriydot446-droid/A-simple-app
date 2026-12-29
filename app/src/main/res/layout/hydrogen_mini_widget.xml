@@ -44,26 +44,26 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Tap to open player"
+            android:text="@string/widget_subtitle_default"
             android:textColor="#FF6B6357"
             android:textSize="12sp" />
     </LinearLayout>
 
     <ImageButton
         android:id="@+id/widget_play_pause"
-        android:layout_width="42dp"
-        android:layout_height="42dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="@android:color/transparent"
-        android:contentDescription="Play or Pause"
+        android:contentDescription="@string/widget_play_pause"
         android:src="@android:drawable/ic_media_play"
         android:tint="@color/hydrogen_champagne" />
 
     <ImageButton
         android:id="@+id/widget_next"
-        android:layout_width="42dp"
-        android:layout_height="42dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="@android:color/transparent"
-        android:contentDescription="Next"
+        android:contentDescription="@string/widget_next"
         android:src="@android:drawable/ic_media_next"
         android:tint="@color/hydrogen_charcoal" />
 

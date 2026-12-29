@@ -50,13 +50,6 @@ enum class SmartPlaylistKind(val label: String, val subtitle: String) {
     RECENTLY_PLAYED("Recently Played", "Songs you listened to recently")
 }
 
-enum class SmartPlaylistKind(val label: String, val subtitle: String) {
-    MOST_PLAYED("Most Played", "Your top tracks by play count"),
-    RECENTLY_ADDED("Recently Added", "Newest audio on your device"),
-    FAVORITES("Favorites", "Tracks you saved with a heart"),
-    RECENTLY_PLAYED("Recently Played", "Songs you listened to recently")
-}
-
 enum class VideoAspectMode(val label: String) {
     FIT("Fit"),
     FILL("Fill"),

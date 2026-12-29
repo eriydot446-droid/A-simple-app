@@ -18,7 +18,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
@@ -267,14 +266,6 @@ fun HydrogenApp(
         }
     }
 
-    val coverPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.setPendingMetadataCover(uri)
-        }
-    }
-
     val requestMediaPermissions: () -> Unit = {
         mediaPermissionLauncher.launch(requiredMediaPermissions())
     }
@@ -305,9 +296,9 @@ fun HydrogenApp(
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, state.hasPlayedOpening) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
+            if (event == Lifecycle.Event.ON_RESUME && state.hasPlayedOpening) {
                 val snap = checkMediaPermissions(context)
                 if (snap.hasAudio || snap.hasVideo || snap.hasPartialVisual) {
                     permanentlyDenied = false

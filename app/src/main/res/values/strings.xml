@@ -1,8 +1,5 @@
 <resources>
     <string name="app_name">Hydrogen</string>
-    <string name="nav_home">Home</string>
-    <string name="nav_music">Music</string>
-    <string name="nav_video">Video</string>
     <string name="rescan_library">Scan device</string>
     <string name="allow_access">Allow Access</string>
     <string name="open_settings">Open Settings</string>
@@ -23,19 +20,17 @@
     <string name="filter_all">All</string>
     <string name="filter_favorites">Favorites</string>
     <string name="search_home_hint">Search audio and video…</string>
-    <string name="search_home_hint">Search audio and video…</string>
     <string name="search_music_hint">Search music…</string>
     <string name="search_video_hint">Search videos…</string>
     <string name="edit_details">Edit details</string>
     <string name="auto_playlists">Auto Playlists</string>
-    <string name="edit_details">Edit details</string>
-    <string name="auto_playlists">Auto Playlists</string>
     <string name="queue_title">Up Next</string>
-    <string name="playback_speed">Speed</string>
     <string name="edge_lighting">Edge Light</string>
     <string name="remove_from_library">Hide from library</string>
-    <string name="file_unavailable">This file is no longer accessible on your device.</string>
     <string name="remove">Remove</string>
     <string name="dismiss">Dismiss</string>
     <string name="scan_again">Scan Again</string>
+    <string name="widget_subtitle_default">Tap to open player</string>
+    <string name="widget_play_pause">Play or Pause</string>
+    <string name="widget_next">Next</string>
 </resources>

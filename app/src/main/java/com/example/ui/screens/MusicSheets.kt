@@ -933,14 +933,6 @@ private fun AudioTrackRichRow(
                             onEditMetadata()
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.edit_details), color = palette.ink) },
-                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = palette.deepAccent) },
-                        onClick = {
-                            menuExpanded = false
-                            onEditMetadata()
-                        }
-                    )
                     if (inPlaylist) {
                         DropdownMenuItem(
                             text = { Text("Remove from Playlist", color = palette.ink) },
@@ -1012,49 +1004,6 @@ private fun PlaylistNameDialog(
             }
         }
     )
-}
-
-@Composable
-private fun SmartPlaylistRow(
-    kind: SmartPlaylistKind,
-    trackCount: Int,
-    coverArtworkPath: String?,
-    onOpen: () -> Unit
-) {
-    val palette = LocalHydrogenPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onOpen)
-            .testTag("smart_playlist_${kind.name.lowercase()}")
-            .padding(vertical = 8.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        MediaArtwork(
-            artworkPath = coverArtworkPath,
-            contentDescription = kind.label,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.size(48.dp)
-        )
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = kind.label,
-                style = MaterialTheme.typography.titleMedium,
-                color = palette.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "${kind.subtitle} · ${if (trackCount == 1) "1 track" else "$trackCount tracks"}",
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.inkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
 }
 
 @Composable

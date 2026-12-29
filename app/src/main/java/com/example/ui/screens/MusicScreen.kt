@@ -235,16 +235,20 @@ fun MusicScreen(
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 240f),
                     label = "album_art_pulse"
                 )
-                val breathTransition = rememberInfiniteTransition(label = "art_halo_breath")
-                val haloBreath by breathTransition.animateFloat(
-                    initialValue = 0.94f,
-                    targetValue = 1.08f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 2800),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "art_halo_scale"
-                )
+                val haloBreathState = if (isTrackPlaying && !reducedMotion) {
+                    val breathTransition = rememberInfiniteTransition(label = "art_halo_breath")
+                    breathTransition.animateFloat(
+                        initialValue = 0.94f,
+                        targetValue = 1.08f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 2800),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "art_halo_scale"
+                    )
+                } else {
+                    remember { mutableFloatStateOf(1f) }
+                }
 
                 // Sculpted album artwork frame (swipe left/right to skip) <-> inline editorial synced lyrics card
                 var artworkDragX by remember { mutableFloatStateOf(0f) }
@@ -299,8 +303,16 @@ fun MusicScreen(
                                 isPlaying = isTrackPlaying,
                                 accentColor = adaptiveAccent,
                                 modifier = Modifier
-                                    .fillMaxSize(1.06f)
-                                    .scale(if (isTrackPlaying && !reducedMotion) (0.98f + (haloBreath - 0.94f) * 0.25f) else 1f)
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val s = 1.06f * if (isTrackPlaying && !reducedMotion) {
+                                            0.98f + (haloBreathState.value - 0.94f) * 0.25f
+                                        } else {
+                                            1f
+                                        }
+                                        scaleX = s
+                                        scaleY = s
+                                    }
                             )
                             Box(
                                 modifier = Modifier

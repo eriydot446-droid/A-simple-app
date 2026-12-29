@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -101,15 +102,10 @@ fun WaveProgressBar(
         label = "wave_activity"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "wave_phase")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "phase"
+    val phaseState = rememberAnimatedWavePhase(
+        active = isPlaying && !reducedMotion,
+        durationMs = 2600,
+        label = "wave_phase"
     )
 
     val displayMs = if (isDragging) (dragFraction * durationMs).toLong() else positionMs
@@ -206,7 +202,7 @@ fun WaveProgressBar(
                     val baseAmp = 4.6.dp.toPx() * waveActivity
                     val amp = (baseAmp + bassEnergy * 4.4.dp.toPx() * waveActivity).coerceAtMost(size.height * 0.34f)
                     val wavelength = 34.dp.toPx()
-                    val activePhase = if (reducedMotion) 0f else phase
+                    val activePhase = if (reducedMotion) 0f else phaseState.value
 
                     val path = Path()
                     val shadowPath = Path()
@@ -308,15 +304,10 @@ fun MiniWaveProgressLine(
         animationSpec = spring(dampingRatio = 0.75f, stiffness = 220f),
         label = "mini_wave_activity"
     )
-    val infiniteTransition = rememberInfiniteTransition(label = "mini_wave")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "mini_phase"
+    val phaseState = rememberAnimatedWavePhase(
+        active = isPlaying && !reducedMotion,
+        durationMs = 2200,
+        label = "mini_wave"
     )
     Canvas(modifier = modifier.height(6.dp)) {
         val midY = size.height / 2f
@@ -335,10 +326,11 @@ fun MiniWaveProgressLine(
             val path = Path()
             val amp = (1.3.dp.toPx() * waveActivity) + bassEnergy * 1.1.dp.toPx() * waveActivity
             val steps = (endX / 4f).toInt().coerceIn(4, 90)
+            val activePhase = if (reducedMotion) 0f else phaseState.value
             for (i in 0..steps) {
                 val t = i.toFloat() / steps.toFloat()
                 val x = endX * t
-                val y = midY + sin((x / 20.dp.toPx()) * 2f * PI - if (reducedMotion) 0f else phase).toFloat() * amp
+                val y = midY + sin((x / 20.dp.toPx()) * 2f * PI - activePhase).toFloat() * amp
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             drawPath(
@@ -430,22 +422,17 @@ fun ReactiveWaveformHalo(
         label = "halo_wave_activity"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "halo_wave_phase")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "halo_phase"
+    val phaseState = rememberAnimatedWavePhase(
+        active = isPlaying && !reducedMotion,
+        durationMs = 5600,
+        label = "halo_wave_phase"
     )
 
     Canvas(modifier = modifier) {
         val center = Offset(size.width / 2f, size.height / 2f)
         val maxR = (size.minDimension / 2f).coerceAtLeast(1f)
         val clampedEnergy = energy.coerceIn(0f, 1f)
-        val activePhase = if (reducedMotion) 0f else phase
+        val activePhase = if (reducedMotion) 0f else phaseState.value
 
         // Soft diffused aura beneath artwork
         val auraAlpha = ((if (palette.isDark) 0.24f else 0.18f) + clampedEnergy * 0.18f) * (0.45f + 0.55f * activity)
@@ -541,135 +528,24 @@ fun ReactiveWaveformHalo(
     }
 }
 
-
-/**
- * Luxury subtle reactive waveform halo orbiting behind Now Playing album artwork.
- * Uses smooth polar harmonics modulated by bass energy and spring-damped activity when paused.
- */
 @Composable
-fun ReactiveWaveformHalo(
-    energy: Float,
-    isPlaying: Boolean,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val palette = LocalHydrogenPalette.current
-    val reducedMotion = rememberReducedMotion()
-
-    val activity by animateFloatAsState(
-        targetValue = if (isPlaying && !reducedMotion) 1f else 0.12f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 170f),
-        label = "halo_wave_activity"
-    )
-
-    val infiniteTransition = rememberInfiniteTransition(label = "halo_wave_phase")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "halo_phase"
-    )
-
-    Canvas(modifier = modifier) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val maxR = (size.minDimension / 2f).coerceAtLeast(1f)
-        val clampedEnergy = energy.coerceIn(0f, 1f)
-        val activePhase = if (reducedMotion) 0f else phase
-
-        // Soft diffused aura beneath artwork
-        val auraAlpha = ((if (palette.isDark) 0.24f else 0.18f) + clampedEnergy * 0.18f) * (0.45f + 0.55f * activity)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    accentColor.copy(alpha = auraAlpha),
-                    palette.primary.copy(alpha = auraAlpha * 0.42f),
-                    Color.Transparent
-                ),
-                center = center,
-                radius = maxR * (0.94f + clampedEnergy * 0.06f)
+private fun rememberAnimatedWavePhase(
+    active: Boolean,
+    durationMs: Int,
+    label: String
+): State<Float> {
+    return if (active) {
+        val transition = rememberInfiniteTransition(label = label)
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = durationMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
             ),
-            radius = maxR * (0.94f + clampedEnergy * 0.06f),
-            center = center
+            label = "${label}_value"
         )
-
-        // Subtle reactive outer ribbon + gentle inner harmonic wave
-        val samples = 72
-        val baseRingR = maxR * (0.81f + clampedEnergy * 0.045f * activity)
-        val waveAmp = maxR * (0.018f + clampedEnergy * 0.065f) * activity
-        val outerPath = Path()
-        val innerPath = Path()
-        val innerBaseR = maxR * (0.76f + clampedEnergy * 0.025f * activity)
-
-        for (i in 0..samples) {
-            val theta = (i.toFloat() / samples.toFloat()) * (2f * PI).toFloat()
-            val w1 = sin(theta * 6f + activePhase).toFloat()
-            val w2 = 0.45f * sin(theta * 11f - activePhase * 1.6f).toFloat()
-            val w3 = 0.25f * cos(theta * 3f + activePhase * 0.8f).toFloat()
-            val rOuter = (baseRingR + (w1 + w2 + w3) * waveAmp).coerceAtMost(maxR * 0.99f)
-            val ox = center.x + cos(theta) * rOuter
-            val oy = center.y + sin(theta) * rOuter
-
-            val iw = sin(theta * 8f - activePhase * 1.2f).toFloat() * (waveAmp * 0.52f)
-            val rInner = (innerBaseR + iw).coerceAtMost(maxR * 0.95f)
-            val ix = center.x + cos(theta) * rInner
-            val iy = center.y + sin(theta) * rInner
-
-            if (i == 0) {
-                outerPath.moveTo(ox, oy)
-                innerPath.moveTo(ix, iy)
-            } else {
-                outerPath.lineTo(ox, oy)
-                innerPath.lineTo(ix, iy)
-            }
-        }
-        outerPath.close()
-        innerPath.close()
-
-        val ribbonAlpha = ((if (palette.isDark) 0.42f else 0.34f) + clampedEnergy * 0.28f) * activity
-        if (ribbonAlpha > 0.02f) {
-            drawPath(
-                path = outerPath,
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = ribbonAlpha),
-                        palette.primary.copy(alpha = ribbonAlpha * 0.45f),
-                        palette.highlight.copy(alpha = ribbonAlpha * 0.85f),
-                        accentColor.copy(alpha = ribbonAlpha * 0.35f),
-                        accentColor.copy(alpha = ribbonAlpha)
-                    ),
-                    center = center
-                ),
-                style = Stroke(width = (1.6.dp.toPx() + clampedEnergy * 1.4.dp.toPx()), cap = StrokeCap.Round)
-            )
-            drawPath(
-                path = innerPath,
-                color = palette.highlight.copy(alpha = ribbonAlpha * 0.52f),
-                style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-            )
-        }
-
-        // Delicate radial micro-spokes softly rising with bass energy
-        val spokeCount = 36
-        val spokeAlpha = ((if (palette.isDark) 0.36f else 0.28f) + clampedEnergy * 0.34f) * activity
-        if (spokeAlpha > 0.02f) {
-            for (s in 0 until spokeCount) {
-                val theta = (s.toFloat() / spokeCount.toFloat()) * (2f * PI).toFloat()
-                val mod = (0.5f + 0.5f * sin(theta * 5f + activePhase * 1.8f).toFloat())
-                val len = maxR * (0.015f + clampedEnergy * 0.075f * mod) * activity
-                val rStart = maxR * 0.82f
-                val rEnd = (rStart + len).coerceAtMost(maxR * 0.99f)
-                drawLine(
-                    color = accentColor.copy(alpha = spokeAlpha * (0.45f + 0.55f * mod)),
-                    start = Offset(center.x + cos(theta) * rStart, center.y + sin(theta) * rStart),
-                    end = Offset(center.x + cos(theta) * rEnd, center.y + sin(theta) * rEnd),
-                    strokeWidth = 1.8.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-            }
-        }
+    } else {
+        remember { mutableFloatStateOf(0f) }
     }
 }
-
