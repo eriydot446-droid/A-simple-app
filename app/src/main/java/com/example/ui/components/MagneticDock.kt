@@ -146,49 +146,55 @@ fun MagneticDock(
                 val targetLeft = segmentWidth * selectedIndex
                 val animatedLeft by animateDpAsState(
                     targetValue = targetLeft,
-                    animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
+                    animationSpec = spring(dampingRatio = 0.56f, stiffness = 400f),
                     label = "dock_pill_left"
                 )
                 val animatedLag by animateDpAsState(
                     targetValue = targetLeft,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 280f),
+                    animationSpec = spring(dampingRatio = 0.70f, stiffness = 230f),
                     label = "dock_pill_lag"
                 )
                 val pillStart = minOf(animatedLeft, animatedLag)
-                val stretch = abs((animatedLeft - animatedLag).value).dp.coerceAtMost(segmentWidth * 0.45f)
+                val stretch = abs((animatedLeft - animatedLag).value).dp.coerceAtMost(segmentWidth * 0.58f)
+                val stretchFrac = (stretch.value / segmentWidth.value.coerceAtLeast(1f)).coerceIn(0f, 0.58f)
 
                 Box(
                     modifier = Modifier
                         .offset { IntOffset(pillStart.roundToPx(), 0) }
                         .width(segmentWidth + stretch)
                         .fillMaxHeight()
+                        .graphicsLayer {
+                            scaleY = 1f - stretchFrac * 0.16f
+                        }
                         .clip(RoundedCornerShape(50))
                         .background(
                             if (useDark) {
                                 Brush.linearGradient(
-                                    listOf(palette.deepAccent.copy(alpha = 0.44f), palette.primary.copy(alpha = 0.28f))
+                                    listOf(palette.deepAccent.copy(alpha = 0.50f), palette.primary.copy(alpha = 0.34f))
                                 )
                             } else {
                                 Brush.linearGradient(
-                                    listOf(palette.highlight.copy(alpha = 0.56f), palette.primary.copy(alpha = 0.28f))
+                                    listOf(palette.highlight.copy(alpha = 0.64f), palette.primary.copy(alpha = 0.34f))
                                 )
                             }
                         )
                         .border(
-                            width = 0.8.dp,
+                            width = 0.9.dp,
                             brush = Brush.verticalGradient(
-                                listOf(Color.White.copy(alpha = if (useDark) 0.22f else 0.65f), Color.Transparent)
+                                listOf(Color.White.copy(alpha = if (useDark) 0.28f else 0.72f), Color.Transparent)
                             ),
                             shape = RoundedCornerShape(50)
                         )
                 )
 
+                val dockScope = rememberCoroutineScope()
+                val dockReducedMotion = rememberReducedMotion()
                 Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
                     DockEntries.forEach { entry ->
                         val isSelected = entry.tab == selectedTab
                         val itemScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.05f else 0.95f,
-                            animationSpec = spring(dampingRatio = 0.60f, stiffness = 460f),
+                            targetValue = if (isSelected) 1.07f else 0.94f,
+                            animationSpec = spring(dampingRatio = 0.50f, stiffness = 420f),
                             label = "dock_item_scale"
                         )
                         val contentColor by animateColorAsState(
@@ -201,12 +207,46 @@ fun MagneticDock(
                             label = "dock_item_color"
                         )
 
+                        val iconOffsetX = remember { Animatable(0f) }
+                        val iconOffsetY = remember { Animatable(0f) }
+                        val iconRot = remember { Animatable(0f) }
+                        val iconPop = remember { Animatable(1f) }
+
+                        fun playTabReaction() {
+                            if (dockReducedMotion) return
+                            dockScope.launch {
+                                iconPop.snapTo(1.30f)
+                                iconPop.animateTo(1f, spring(dampingRatio = 0.44f, stiffness = 380f))
+                            }
+                            when (entry.tab) {
+                                HydrogenTab.HOME -> {
+                                    dockScope.launch {
+                                        iconOffsetY.snapTo(-6f)
+                                        iconOffsetY.animateTo(0f, spring(dampingRatio = 0.42f, stiffness = 380f))
+                                    }
+                                }
+                                HydrogenTab.MUSIC -> {
+                                    dockScope.launch {
+                                        iconRot.snapTo(-18f)
+                                        iconRot.animateTo(14f, androidx.compose.animation.core.tween(95))
+                                        iconRot.animateTo(0f, spring(dampingRatio = 0.44f, stiffness = 360f))
+                                    }
+                                }
+                                HydrogenTab.VIDEO -> {
+                                    dockScope.launch {
+                                        iconOffsetX.snapTo(6f)
+                                        iconOffsetX.animateTo(0f, spring(dampingRatio = 0.42f, stiffness = 380f))
+                                    }
+                                }
+                            }
+                        }
+
                         val itemInteraction = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .pressSpring(itemInteraction, pressedScale = 0.92f)
+                                .pressSpring(itemInteraction, pressedScale = 0.88f)
                                 .clip(RoundedCornerShape(50))
                                 .testTag(entry.testTag)
                                 .clickable(
@@ -214,6 +254,7 @@ fun MagneticDock(
                                     indication = null,
                                     role = Role.Tab
                                 ) {
+                                    playTabReaction()
                                     if (!isSelected) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
@@ -233,7 +274,15 @@ fun MagneticDock(
                                     imageVector = if (isSelected) entry.selectedIcon else entry.unselectedIcon,
                                     contentDescription = entry.label,
                                     tint = contentColor,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .graphicsLayer {
+                                            translationX = iconOffsetX.value.dp.toPx()
+                                            translationY = iconOffsetY.value.dp.toPx()
+                                            rotationZ = iconRot.value
+                                            scaleX = iconPop.value
+                                            scaleY = iconPop.value
+                                        }
                                 )
                                 Text(
                                     text = entry.label,

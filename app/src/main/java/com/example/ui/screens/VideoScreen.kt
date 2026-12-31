@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -103,6 +104,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -112,7 +114,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -295,9 +300,17 @@ private fun VideoLibraryView(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalHydrogenPalette.current
+    val listState = rememberLazyListState()
+    val collapseFraction by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / 150f).coerceIn(0f, 1f)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .widthIn(max = 680.dp)
                 .fillMaxSize()
@@ -312,7 +325,12 @@ private fun VideoLibraryView(
         ) {
             item(key = "video_header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = collapseFraction * 24.dp.toPx()
+                            alpha = (1f - collapseFraction * 1.15f).coerceIn(0f, 1f)
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -334,7 +352,13 @@ private fun VideoLibraryView(
                             style = MaterialTheme.typography.displayLarge,
                             color = palette.ink,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.graphicsLayer {
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                val s = 1f - collapseFraction * 0.24f
+                                scaleX = s
+                                scaleY = s
+                            }
                         )
                     }
                     GlassIconCapsule(
@@ -344,6 +368,7 @@ private fun VideoLibraryView(
                             if (state.hasVideoPermission || state.hasPartialVisualPermission) onRescan()
                             else onRequestPermissions()
                         },
+                        motionStyle = com.example.ui.components.IconMotionStyle.RADAR_SWEEP,
                         testTag = "video_rescan_button",
                         iconSize = 20.dp
                     )
@@ -483,34 +508,36 @@ private fun VideoLibraryView(
                 }
 
                 if (state.videoBrowseMode == VideoBrowseMode.FOLDERS && state.selectedVideoFolder == null) {
-                    items(state.videoFolders, key = { "vf_${it.first}" }) { (folder, count) ->
-                        GlassCapsule(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectFolder(folder) },
-                            shape = RoundedCornerShape(22.dp),
-                            elevation = 6.dp
-                        ) {
-                            Row(
+                    itemsIndexed(state.videoFolders, key = { _, it -> "vf_${it.first}" }) { idx, (folder, count) ->
+                        StaggeredEntrance(index = idx, animKey = state.videoBrowseMode) {
+                            GlassCapsule(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    .clickable { onSelectFolder(folder) },
+                                shape = RoundedCornerShape(22.dp),
+                                elevation = 6.dp
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Folder,
-                                    contentDescription = null,
-                                    tint = palette.deepAccent,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(folder, style = MaterialTheme.typography.titleMedium, color = palette.ink)
-                                    Text(
-                                        text = if (count == 1) "1 video" else "$count videos",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = palette.inkMuted
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Folder,
+                                        contentDescription = null,
+                                        tint = palette.deepAccent,
+                                        modifier = Modifier.size(24.dp)
                                     )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(folder, style = MaterialTheme.typography.titleMedium, color = palette.ink)
+                                        Text(
+                                            text = if (count == 1) "1 video" else "$count videos",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.inkMuted
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -526,7 +553,10 @@ private fun VideoLibraryView(
                     }
                 } else {
                     itemsIndexed(state.filteredVideoItems, key = { _, v -> v.id }) { idx, video ->
-                        StaggeredEntrance(index = idx.coerceAtMost(7)) {
+                        StaggeredEntrance(
+                            index = idx.coerceAtMost(9),
+                            animKey = "${state.videoBrowseMode}_${state.settings.videoSort}_${state.videoSearchQuery}"
+                        ) {
                             VideoLibraryCard(
                                 video = video,
                                 onPlay = { onPlayVideo(video) },
@@ -536,6 +566,53 @@ private fun VideoLibraryView(
                                 onRemove = { onRemoveItem(video) }
                             )
                         }
+                    }
+                }
+            }
+        }
+        // Sleek frosted pinned bar fading in as the large display title collapses
+        if (collapseFraction > 0.45f) {
+            val barAlpha = ((collapseFraction - 0.45f) / 0.55f).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .widthIn(max = 648.dp)
+                    .graphicsLayer {
+                        alpha = barAlpha
+                        translationY = (1f - barAlpha) * -14.dp.toPx()
+                    }
+            ) {
+                GlassCapsule(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(50),
+                    elevation = 8.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = state.selectedVideoFolder ?: stringResource(R.string.library_video),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        GlassIconCapsule(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.rescan_library),
+                            onClick = {
+                                if (state.hasVideoPermission || state.hasPartialVisualPermission) onRescan()
+                                else onRequestPermissions()
+                            },
+                            motionStyle = com.example.ui.components.IconMotionStyle.RADAR_SWEEP,
+                            iconSize = 18.dp
+                        )
                     }
                 }
             }
@@ -1273,14 +1350,38 @@ private fun CinemaVideoPlayerView(
                         val reducedMotion = rememberReducedMotion()
                         var videoPlayPulse by remember { mutableIntStateOf(0) }
                         val prevNudge = remember { Animatable(0f) }
-                        val rewindNudge = remember { Animatable(0f) }
-                        val forwardNudge = remember { Animatable(0f) }
+                        var rewindSpinTarget by remember { mutableFloatStateOf(0f) }
+                        var forwardSpinTarget by remember { mutableFloatStateOf(0f) }
+                        val rewindSpin by animateFloatAsState(
+                            targetValue = rewindSpinTarget,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 300f),
+                            label = "video_rewind_spin"
+                        )
+                        val forwardSpin by animateFloatAsState(
+                            targetValue = forwardSpinTarget,
+                            animationSpec = spring(dampingRatio = 0.52f, stiffness = 300f),
+                            label = "video_forward_spin"
+                        )
+                        val rewindGhost = remember { Animatable(1f) }
+                        val forwardGhost = remember { Animatable(1f) }
+                        val fullscreenPop = remember { Animatable(1f) }
+                        var fullscreenInitialized by remember { mutableStateOf(false) }
+                        LaunchedEffect(state.isVideoFullscreen) {
+                            if (!fullscreenInitialized) {
+                                fullscreenInitialized = true
+                                return@LaunchedEffect
+                            }
+                            if (reducedMotion) return@LaunchedEffect
+                            fullscreenPop.snapTo(if (state.isVideoFullscreen) 1.32f else 0.76f)
+                            fullscreenPop.animateTo(1f, spring(dampingRatio = 0.44f, stiffness = 380f))
+                        }
                         val nextNudge = remember { Animatable(0f) }
                         val playInteraction = remember { MutableInteractionSource() }
                         val prevInteraction = remember { MutableInteractionSource() }
                         val rewindInteraction = remember { MutableInteractionSource() }
                         val forwardInteraction = remember { MutableInteractionSource() }
                         val nextInteraction = remember { MutableInteractionSource() }
+                        val fullscreenInteraction = remember { MutableInteractionSource() }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1336,29 +1437,48 @@ private fun CinemaVideoPlayerView(
                                             .graphicsLayer { translationX = prevNudge.value.dp.toPx() }
                                     )
                                 }
-                                IconButton(
-                                    onClick = {
-                                        if (!reducedMotion) {
-                                            controlScope.launch {
-                                                rewindNudge.snapTo(-28f)
-                                                rewindNudge.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 420f))
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (rewindGhost.value < 0.99f) {
+                                        Text(
+                                            text = "-${doubleTapSeekSec}s",
+                                            style = TabularTimestampStyle,
+                                            color = palette.highlight,
+                                            modifier = Modifier.graphicsLayer {
+                                                val t = rewindGhost.value
+                                                translationX = (-14f - 28f * t).dp.toPx()
+                                                translationY = (-16f - 10f * t).dp.toPx()
+                                                alpha = (1f - t).coerceIn(0f, 1f)
+                                                val s = 0.85f + 0.30f * t
+                                                scaleX = s
+                                                scaleY = s
                                             }
-                                        }
-                                        onSeekBy(-(doubleTapSeekSec * 1000L))
-                                    },
-                                    interactionSource = rewindInteraction,
-                                    modifier = Modifier
-                                        .pressSpring(rewindInteraction, pressedScale = 0.86f)
-                                        .testTag("video_rewind_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Replay10,
-                                        contentDescription = "Rewind $doubleTapSeekSec seconds",
-                                        tint = VideoIvoryText,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (!reducedMotion) {
+                                                rewindSpinTarget -= 360f
+                                                controlScope.launch {
+                                                    rewindGhost.snapTo(0f)
+                                                    rewindGhost.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+                                                }
+                                            }
+                                            onSeekBy(-(doubleTapSeekSec * 1000L))
+                                        },
+                                        interactionSource = rewindInteraction,
                                         modifier = Modifier
-                                            .size(24.dp)
-                                            .graphicsLayer { rotationZ = rewindNudge.value }
-                                    )
+                                            .pressSpring(rewindInteraction, pressedScale = 0.84f)
+                                            .testTag("video_rewind_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Replay10,
+                                            contentDescription = "Rewind $doubleTapSeekSec seconds",
+                                            tint = VideoIvoryText,
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .graphicsLayer { rotationZ = if (reducedMotion) 0f else rewindSpin }
+                                        )
+                                    }
                                 }
                                 Box(
                                     modifier = Modifier.size(66.dp),
@@ -1398,29 +1518,48 @@ private fun CinemaVideoPlayerView(
                                         )
                                     }
                                 }
-                                IconButton(
-                                    onClick = {
-                                        if (!reducedMotion) {
-                                            controlScope.launch {
-                                                forwardNudge.snapTo(28f)
-                                                forwardNudge.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 420f))
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (forwardGhost.value < 0.99f) {
+                                        Text(
+                                            text = "+${doubleTapSeekSec}s",
+                                            style = TabularTimestampStyle,
+                                            color = palette.highlight,
+                                            modifier = Modifier.graphicsLayer {
+                                                val t = forwardGhost.value
+                                                translationX = (14f + 28f * t).dp.toPx()
+                                                translationY = (-16f - 10f * t).dp.toPx()
+                                                alpha = (1f - t).coerceIn(0f, 1f)
+                                                val s = 0.85f + 0.30f * t
+                                                scaleX = s
+                                                scaleY = s
                                             }
-                                        }
-                                        onSeekBy(doubleTapSeekSec * 1000L)
-                                    },
-                                    interactionSource = forwardInteraction,
-                                    modifier = Modifier
-                                        .pressSpring(forwardInteraction, pressedScale = 0.86f)
-                                        .testTag("video_forward_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Forward10,
-                                        contentDescription = "Forward $doubleTapSeekSec seconds",
-                                        tint = VideoIvoryText,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (!reducedMotion) {
+                                                forwardSpinTarget += 360f
+                                                controlScope.launch {
+                                                    forwardGhost.snapTo(0f)
+                                                    forwardGhost.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+                                                }
+                                            }
+                                            onSeekBy(doubleTapSeekSec * 1000L)
+                                        },
+                                        interactionSource = forwardInteraction,
                                         modifier = Modifier
-                                            .size(24.dp)
-                                            .graphicsLayer { rotationZ = forwardNudge.value }
-                                    )
+                                            .pressSpring(forwardInteraction, pressedScale = 0.84f)
+                                            .testTag("video_forward_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Forward10,
+                                            contentDescription = "Forward $doubleTapSeekSec seconds",
+                                            tint = VideoIvoryText,
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .graphicsLayer { rotationZ = if (reducedMotion) 0f else forwardSpin }
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = {
@@ -1509,13 +1648,21 @@ private fun CinemaVideoPlayerView(
                                 }
                                 IconButton(
                                     onClick = onToggleFullscreen,
-                                    modifier = Modifier.testTag("video_fullscreen_button")
+                                    interactionSource = fullscreenInteraction,
+                                    modifier = Modifier
+                                        .pressSpring(fullscreenInteraction, pressedScale = 0.84f)
+                                        .testTag("video_fullscreen_button")
                                 ) {
                                     Icon(
                                         imageVector = if (state.isVideoFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
                                         contentDescription = "Toggle fullscreen",
                                         tint = VideoIvoryText,
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier
+                                            .size(21.dp)
+                                            .graphicsLayer {
+                                                scaleX = fullscreenPop.value
+                                                scaleY = fullscreenPop.value
+                                            }
                                     )
                                 }
                             }

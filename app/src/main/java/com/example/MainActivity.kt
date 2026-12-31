@@ -27,6 +27,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -113,17 +114,30 @@ class MainActivity : ComponentActivity() {
         setContent {
             val themeConfig by remember {
                 hydrogenViewModel.uiState
-                    .map { Triple(it.settings.appThemeMode, it.settings.accentTheme, it.settings.hapticsEnabled) }
+                    .map {
+                        listOf(
+                            it.settings.appThemeMode,
+                            it.settings.accentTheme,
+                            it.settings.hapticsEnabled,
+                            it.artworkAccentArgb
+                        )
+                    }
                     .distinctUntilChanged()
             }.collectAsStateWithLifecycle(
-                initialValue = with(hydrogenViewModel.uiState.value.settings) {
-                    Triple(appThemeMode, accentTheme, hapticsEnabled)
+                initialValue = with(hydrogenViewModel.uiState.value) {
+                    listOf(
+                        settings.appThemeMode,
+                        settings.accentTheme,
+                        settings.hapticsEnabled,
+                        artworkAccentArgb
+                    )
                 }
             )
             HydrogenTheme(
-                themeMode = themeConfig.first,
-                themeAccent = themeConfig.second,
-                hapticsEnabled = themeConfig.third
+                themeMode = themeConfig[0] as com.example.data.AppThemeMode,
+                themeAccent = themeConfig[1] as com.example.data.ThemeAccent,
+                hapticsEnabled = themeConfig[2] as Boolean,
+                dynamicAccentArgb = themeConfig[3] as Int?
             ) {
                 HydrogenApp(
                     viewModel = hydrogenViewModel,
@@ -417,8 +431,15 @@ fun HydrogenApp(
         if (!isVideoPlayingNow) {
             IvoryAtmosphereBackground(
                 ambientTint = palette.highlight.copy(
-                    alpha = if (palette.isDark) 0.14f else 0.20f
-                )
+                    alpha = if (palette.isDark) 0.16f else 0.22f
+                ),
+                secondaryTint = if (state.artworkAccentArgb != null && state.settings.albumArtHaloEnabled) {
+                    adaptiveAccent.copy(alpha = if (palette.isDark) 0.18f else 0.14f)
+                } else {
+                    null
+                },
+                isPlaying = state.isPlaying,
+                bassEnergyFlow = viewModel.bassEnergyFlow
             )
         }
 
@@ -437,18 +458,46 @@ fun HydrogenApp(
                         if (reducedMotion) {
                             fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                         } else {
-                            val forward = targetState.ordinal > initialState.ordinal
                             val silk = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                            (slideInHorizontally(
-                                animationSpec = tween(durationMillis = 320, easing = silk),
-                                initialOffsetX = { w -> if (forward) w / 6 else -w / 6 }
-                            ) + fadeIn(tween(240)) + scaleIn(
-                                initialScale = 0.985f,
-                                animationSpec = tween(320, easing = silk)
-                            )) togetherWith (slideOutHorizontally(
-                                animationSpec = tween(durationMillis = 260, easing = silk),
-                                targetOffsetX = { w -> if (forward) -w / 10 else w / 10 }
-                            ) + fadeOut(tween(180)))
+                            val enteringMusic = targetState == HydrogenTab.MUSIC && initialState != HydrogenTab.MUSIC
+                            val leavingMusic = initialState == HydrogenTab.MUSIC && targetState != HydrogenTab.MUSIC
+                            when {
+                                // Expanding lift-and-scale morph from Mini-Player into full Now Playing screen
+                                enteringMusic -> (slideInVertically(
+                                    animationSpec = tween(durationMillis = 380, easing = silk),
+                                    initialOffsetY = { h -> h / 3 }
+                                ) + scaleIn(
+                                    initialScale = 0.84f,
+                                    animationSpec = tween(380, easing = silk)
+                                ) + fadeIn(tween(240))) togetherWith (fadeOut(tween(200)) + scaleOut(
+                                    targetScale = 0.94f,
+                                    animationSpec = tween(260, easing = silk)
+                                ))
+                                // Soft shrink-back down toward the dock when exiting Now Playing
+                                leavingMusic -> (fadeIn(tween(240)) + scaleIn(
+                                    initialScale = 0.94f,
+                                    animationSpec = tween(320, easing = silk)
+                                )) togetherWith (slideOutVertically(
+                                    animationSpec = tween(durationMillis = 300, easing = silk),
+                                    targetOffsetY = { h -> h / 3 }
+                                ) + scaleOut(
+                                    targetScale = 0.85f,
+                                    animationSpec = tween(300, easing = silk)
+                                ) + fadeOut(tween(200)))
+                                else -> {
+                                    val forward = targetState.ordinal > initialState.ordinal
+                                    (slideInHorizontally(
+                                        animationSpec = tween(durationMillis = 320, easing = silk),
+                                        initialOffsetX = { w -> if (forward) w / 6 else -w / 6 }
+                                    ) + fadeIn(tween(240)) + scaleIn(
+                                        initialScale = 0.985f,
+                                        animationSpec = tween(320, easing = silk)
+                                    )) togetherWith (slideOutHorizontally(
+                                        animationSpec = tween(durationMillis = 260, easing = silk),
+                                        targetOffsetX = { w -> if (forward) -w / 10 else w / 10 }
+                                    ) + fadeOut(tween(180)))
+                                }
+                            }
                         }
                     },
                     label = "hydrogen_tab_transition"

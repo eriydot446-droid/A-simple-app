@@ -70,6 +70,24 @@ import com.example.ui.theme.VideoGlassBorder
 import com.example.ui.theme.VideoGlassFill
 import com.example.ui.theme.VideoIvoryText
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Distinct per-button GPU-accelerated tap animations shared across GlassIconCapsule buttons.
+ */
+enum class IconMotionStyle {
+    NONE,
+    CONVEYOR_LEFT,
+    CONVEYOR_RIGHT,
+    SPARKLE_FLARE,
+    STAMP_DROP,
+    FAN_LIFT,
+    RADAR_SWEEP,
+    GEAR_RATCHET,
+    BAR_WAVE
+}
 
 /**
  * Respects the device's system Animator Duration Scale so users who prefer reduced motion
@@ -151,7 +169,7 @@ fun Modifier.goldSheenSweep(
 }
 
 /**
- * Faint expanding ring pulse emitted right when Play/Pause or a primary circle action is tapped.
+ * Double staggered expanding gold sonic shockwave rings emitted on Play/Pause taps.
  */
 @Composable
 fun PlayPulseRingOverlay(
@@ -167,19 +185,34 @@ fun PlayPulseRingOverlay(
             progress.snapTo(0f)
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+                animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
             )
         }
     }
     val p = progress.value
     if (!reducedMotion && p in 0.001f..0.999f) {
         Canvas(modifier = modifier.size(size)) {
-            val r = (this.size.minDimension * 0.32f) + (this.size.minDimension * 0.22f * p)
-            drawCircle(
-                color = color.copy(alpha = (1f - p) * 0.58f),
-                radius = r,
-                style = Stroke(width = (2.4.dp.toPx() * (1f - p * 0.65f)).coerceAtLeast(0.8f))
-            )
+            val minD = this.size.minDimension
+            // Primary shockwave ring
+            val p1 = (p / 0.78f).coerceIn(0f, 1f)
+            if (p1 < 1f) {
+                val r1 = minD * (0.31f + 0.27f * p1)
+                drawCircle(
+                    color = color.copy(alpha = (1f - p1) * 0.78f),
+                    radius = r1,
+                    style = Stroke(width = (3.4.dp.toPx() * (1f - p1 * 0.65f)).coerceAtLeast(1f))
+                )
+            }
+            // Secondary staggered outer echo ring
+            val p2 = ((p - 0.18f) / 0.82f).coerceIn(0f, 1f)
+            if (p2 > 0f && p2 < 1f) {
+                val r2 = minD * (0.33f + 0.34f * p2)
+                drawCircle(
+                    color = color.copy(alpha = (1f - p2) * 0.52f),
+                    radius = r2,
+                    style = Stroke(width = (2.2.dp.toPx() * (1f - p2 * 0.7f)).coerceAtLeast(0.8f))
+                )
+            }
         }
     }
 }
@@ -235,7 +268,7 @@ fun SpringCheckBadge(
 }
 
 /**
- * Compact value label (such as playback speed `1.25x` or `+10s`) that pops softly on change.
+ * Compact value label (such as playback speed `1.25x` or rotation `90°`) with a crisp odometer roll.
  */
 @Composable
 fun AnimatedValueLabel(
@@ -249,11 +282,13 @@ fun AnimatedValueLabel(
             if (reducedMotion) {
                 fadeIn(tween(0)) togetherWith fadeOut(tween(0))
             } else {
-                (slideInVertically(tween(180)) { h -> h / 2 } + fadeIn(tween(150)) + scaleIn(
-                    initialScale = 0.85f,
-                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f)
-                )) togetherWith
-                    (slideOutVertically(tween(140)) { h -> -h / 2 } + fadeOut(tween(110)))
+                (slideInVertically(tween(240, easing = FastOutSlowInEasing)) { h -> h } +
+                    fadeIn(tween(180)) +
+                    scaleIn(
+                        initialScale = 0.72f,
+                        animationSpec = spring(dampingRatio = 0.56f, stiffness = 420f)
+                    )) togetherWith
+                    (slideOutVertically(tween(190)) { h -> -h } + fadeOut(tween(140)))
             }
         },
         label = "animated_value_label"
@@ -263,7 +298,7 @@ fun AnimatedValueLabel(
 }
 
 /**
- * Smooth scale + fade morph between Play and Pause glyphs.
+ * Play/Pause morph with a crisp twist and elastic overshoot pop.
  */
 @Composable
 fun PlayPauseMorphIcon(
@@ -273,14 +308,24 @@ fun PlayPauseMorphIcon(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = rememberReducedMotion()
+    val twist = remember { Animatable(0f) }
+    LaunchedEffect(isPlaying) {
+        if (!reducedMotion) {
+            twist.snapTo(if (isPlaying) -35f else 35f)
+            twist.animateTo(0f, spring(dampingRatio = 0.50f, stiffness = 420f))
+        }
+    }
     AnimatedContent(
         targetState = isPlaying,
         transitionSpec = {
             if (reducedMotion) {
                 fadeIn(tween(0)) togetherWith fadeOut(tween(0))
             } else {
-                (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f, animationSpec = tween(180))) togetherWith
-                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f, animationSpec = tween(140)))
+                (fadeIn(tween(180)) + scaleIn(
+                    initialScale = 0.48f,
+                    animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f)
+                )) togetherWith
+                    (fadeOut(tween(130)) + scaleOut(targetScale = 0.55f, animationSpec = tween(140)))
             }
         },
         label = "play_pause_morph",
@@ -290,13 +335,17 @@ fun PlayPauseMorphIcon(
             imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
             contentDescription = if (playing) "Pause" else "Play",
             tint = tint,
-            modifier = Modifier.size(size)
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer {
+                    rotationZ = twist.value
+                }
         )
     }
 }
 
 /**
- * Glass capsule favorite button with spring bounce and subtle expanding accent burst ring.
+ * Glass capsule favorite button with bold elastic heartbeat overshoot and 8 radiating gold sparks.
  */
 @Composable
 fun FavoriteBurstCapsule(
@@ -315,44 +364,70 @@ fun FavoriteBurstCapsule(
 
     val burstProgress = remember { Animatable(0f) }
     val popScale = remember { Animatable(1f) }
+    val heartTilt = remember { Animatable(0f) }
 
     LaunchedEffect(isFavorite) {
         if (isFavorite && !reducedMotion) {
             burstProgress.snapTo(0f)
-            popScale.snapTo(1.28f)
-            popScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 420f))
-            burstProgress.animateTo(1f, tween(durationMillis = 480, easing = FastOutSlowInEasing))
+            popScale.snapTo(0.68f)
+            heartTilt.snapTo(-16f)
+            popScale.animateTo(1.42f, tween(durationMillis = 120, easing = FastOutSlowInEasing))
+            popScale.animateTo(1f, spring(dampingRatio = 0.40f, stiffness = 360f))
+            heartTilt.animateTo(0f, spring(dampingRatio = 0.42f, stiffness = 360f))
+        }
+    }
+    LaunchedEffect(isFavorite) {
+        if (isFavorite && !reducedMotion) {
+            burstProgress.snapTo(0f)
+            burstProgress.animateTo(1f, tween(durationMillis = 540, easing = FastOutSlowInEasing))
         }
     }
 
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+        targetValue = if (pressed && !reducedMotion) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 480f),
         label = "fav_press"
     )
 
     val activeColor = if (useDark) palette.highlight else palette.deepAccent
     val bgColor = when {
-        isFavorite && useDark -> palette.primary.copy(alpha = 0.30f)
-        isFavorite -> palette.highlight.copy(alpha = 0.32f)
+        isFavorite && useDark -> palette.primary.copy(alpha = 0.34f)
+        isFavorite -> palette.highlight.copy(alpha = 0.38f)
         darkCinema -> VideoGlassFill
         else -> palette.glassFillBottom
     }
     val borderColor = when {
-        isFavorite -> palette.primary.copy(alpha = 0.65f)
+        isFavorite -> palette.primary.copy(alpha = 0.78f)
         darkCinema -> VideoGlassBorder
         else -> palette.glassBorderMid
     }
 
     Box(modifier = modifier.size(48.dp), contentAlignment = Alignment.Center) {
         if (!reducedMotion && burstProgress.value in 0.01f..0.99f) {
-            Canvas(modifier = Modifier.size(64.dp)) {
-                val r = size.minDimension * (0.28f + 0.24f * burstProgress.value)
+            val bp = burstProgress.value
+            Canvas(modifier = Modifier.size(92.dp)) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val r = size.minDimension * (0.24f + 0.24f * bp)
                 drawCircle(
-                    color = palette.primary.copy(alpha = (1f - burstProgress.value) * 0.65f),
+                    color = palette.primary.copy(alpha = (1f - bp) * 0.72f),
                     radius = r,
-                    style = Stroke(width = 2.dp.toPx() * (1f - burstProgress.value * 0.6f))
+                    style = Stroke(width = (2.6.dp.toPx() * (1f - bp * 0.65f)).coerceAtLeast(0.8f))
                 )
+                // 8 radiating gold petal sparks
+                for (i in 0 until 8) {
+                    val angle = (i * 45.0) * PI / 180.0
+                    val dist = size.minDimension * (0.22f + 0.28f * bp)
+                    val px = cx + cos(angle).toFloat() * dist
+                    val py = cy + sin(angle).toFloat() * dist
+                    val dotRadius = (if (i % 2 == 0) 3.4.dp else 2.3.dp).toPx() * (1f - bp * 0.65f)
+                    drawCircle(
+                        color = (if (i % 2 == 0) palette.primary else palette.highlight)
+                            .copy(alpha = (1f - bp) * 0.92f),
+                        radius = dotRadius.coerceAtLeast(0.8f),
+                        center = Offset(px, py)
+                    )
+                }
             }
         }
         Surface(
@@ -363,7 +438,7 @@ fun FavoriteBurstCapsule(
             modifier = Modifier
                 .size(48.dp)
                 .graphicsLayer {
-                    val s = pressScale * popScale.value
+                    val s = pressScale * (1f + (popScale.value - 1f) * 0.35f)
                     scaleX = s
                     scaleY = s
                 }
@@ -379,7 +454,13 @@ fun FavoriteBurstCapsule(
                     imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                     contentDescription = "Favorite",
                     tint = if (isFavorite) activeColor else if (darkCinema) VideoIvoryText else palette.ink,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier
+                        .size(21.dp)
+                        .graphicsLayer {
+                            scaleX = popScale.value
+                            scaleY = popScale.value
+                            rotationZ = heartTilt.value
+                        }
                 )
             }
         }
@@ -392,20 +473,21 @@ fun FavoriteBurstCapsule(
 @Composable
 fun StaggeredEntrance(
     index: Int,
+    animKey: Any = Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     val reducedMotion = rememberReducedMotion()
-    val progress = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    val progress = remember(animKey) { Animatable(if (reducedMotion) 1f else 0f) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(animKey) {
         if (!reducedMotion) {
-            delay((index.coerceAtMost(7) * 42L))
+            delay((index.coerceAtMost(9) * 34L))
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = 360,
-                    easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 340f
                 )
             )
         }
@@ -413,12 +495,96 @@ fun StaggeredEntrance(
 
     Box(
         modifier = modifier
-            .alpha(progress.value)
             .graphicsLayer {
-                translationY = (1f - progress.value) * 20.dp.toPx()
+                val p = progress.value.coerceIn(0f, 1.08f)
+                alpha = p.coerceIn(0f, 1f)
+                translationY = (1f - p) * 28.dp.toPx()
+                val s = 0.94f + 0.06f * p
+                scaleX = s
+                scaleY = s
             }
     ) {
         content()
+    }
+}
+
+/**
+ * Synced lyric line featuring focus zoom, proximity fade, and a smooth
+ * left-to-right karaoke gold/accent fill sweep across the active line.
+ */
+@Composable
+fun KaraokeLyricLine(
+    text: String,
+    isActive: Boolean,
+    distanceFromActive: Int,
+    progress: Float,
+    style: androidx.compose.ui.text.TextStyle,
+    activeColor: Color,
+    highlightColor: Color,
+    inactiveColor: Color,
+    textAlign: androidx.compose.ui.text.style.TextAlign = androidx.compose.ui.text.style.TextAlign.Center,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotion()
+    val targetScale = when {
+        reducedMotion -> 1f
+        isActive -> 1.07f
+        distanceFromActive == 1 -> 0.96f
+        else -> 0.92f
+    }
+    val targetAlpha = when {
+        isActive -> 1f
+        distanceFromActive == 1 -> 0.72f
+        distanceFromActive == 2 -> 0.50f
+        else -> 0.34f
+    }
+    val animatedScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 360f),
+        label = "lyric_focus_scale"
+    )
+    val animatedAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = tween(durationMillis = 280),
+        label = "lyric_focus_alpha"
+    )
+    val sweep by animateFloatAsState(
+        targetValue = if (isActive) progress.coerceIn(0.02f, 1f) else 0f,
+        animationSpec = tween(durationMillis = if (isActive) 180 else 120),
+        label = "lyric_karaoke_sweep"
+    )
+
+    Box(
+        modifier = modifier.graphicsLayer {
+            scaleX = animatedScale
+            scaleY = animatedScale
+            alpha = animatedAlpha
+        },
+        contentAlignment = Alignment.Center
+    ) {
+        if (isActive && !reducedMotion && text.isNotBlank()) {
+            androidx.compose.material3.Text(
+                text = text,
+                style = style.copy(
+                    brush = Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0f to activeColor,
+                            sweep.coerceIn(0.01f, 0.98f) to highlightColor,
+                            (sweep + 0.08f).coerceIn(0.02f, 1f) to inactiveColor.copy(alpha = 0.52f),
+                            1f to inactiveColor.copy(alpha = 0.42f)
+                        )
+                    )
+                ),
+                textAlign = textAlign
+            )
+        } else {
+            androidx.compose.material3.Text(
+                text = text,
+                style = style,
+                color = if (isActive) activeColor else inactiveColor,
+                textAlign = textAlign
+            )
+        }
     }
 }
 

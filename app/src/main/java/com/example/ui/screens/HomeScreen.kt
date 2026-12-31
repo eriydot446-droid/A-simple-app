@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +54,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -108,9 +112,17 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalHydrogenPalette.current
+    val listState = rememberLazyListState()
+    val collapseFraction by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / 160f).coerceIn(0f, 1f)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .widthIn(max = 680.dp)
                 .fillMaxSize()
@@ -123,17 +135,28 @@ fun HomeScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            // Editorial masthead with subtle Rescan & Settings Glass Icon Capsules
+            // Editorial masthead with scroll-linked parallax shrink & fade
             item(key = "header") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            translationY = collapseFraction * 26.dp.toPx()
+                            alpha = (1f - collapseFraction * 1.15f).coerceIn(0f, 1f)
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.displayLarge,
-                        color = palette.ink
+                        color = palette.ink,
+                        modifier = Modifier.graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                            val s = 1f - collapseFraction * 0.24f
+                            scaleX = s
+                            scaleY = s
+                        }
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -156,6 +179,7 @@ fun HomeScreen(
                                     icon = Icons.Rounded.Refresh,
                                     contentDescription = stringResource(R.string.rescan_library),
                                     onClick = onRescan,
+                                    motionStyle = com.example.ui.components.IconMotionStyle.RADAR_SWEEP,
                                     testTag = "home_rescan_button",
                                     iconSize = 20.dp
                                 )
@@ -165,6 +189,7 @@ fun HomeScreen(
                             icon = Icons.Rounded.Insights,
                             contentDescription = "Listening insights",
                             onClick = onOpenInsights,
+                            motionStyle = com.example.ui.components.IconMotionStyle.BAR_WAVE,
                             testTag = "home_insights_button",
                             iconSize = 20.dp
                         )
@@ -172,6 +197,7 @@ fun HomeScreen(
                             icon = Icons.Rounded.Settings,
                             contentDescription = "Settings",
                             onClick = onOpenAppPreferences,
+                            motionStyle = com.example.ui.components.IconMotionStyle.GEAR_RATCHET,
                             testTag = "home_settings_button",
                             iconSize = 20.dp
                         )
@@ -369,13 +395,15 @@ fun HomeScreen(
                             itemsIndexed(
                                 items = results,
                                 key = { _, item -> "hs_${item.id}" }
-                            ) { _, item ->
-                                DeviceMediaRow(
-                                    item = item,
-                                    isActive = state.activeMedia?.id == item.id,
-                                    isPlaying = state.activeMedia?.id == item.id && state.isPlaying,
-                                    onClick = { onPlayMedia(item) }
-                                )
+                            ) { idx, item ->
+                                StaggeredEntrance(index = idx, animKey = state.homeSearchQuery) {
+                                    DeviceMediaRow(
+                                        item = item,
+                                        isActive = state.activeMedia?.id == item.id,
+                                        isPlaying = state.activeMedia?.id == item.id && state.isPlaying,
+                                        onClick = { onPlayMedia(item) }
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -465,7 +493,7 @@ fun HomeScreen(
                         items = state.homeMediaItems,
                         key = { _, item -> "home_${item.id}" }
                     ) { index, item ->
-                        StaggeredEntrance(index = (index + 3).coerceAtMost(8)) {
+                        StaggeredEntrance(index = (index + 3).coerceAtMost(9), animKey = state.settings.sortMode) {
                             DeviceMediaRow(
                                 item = item,
                                 isActive = state.activeMedia?.id == item.id,
@@ -496,6 +524,57 @@ fun HomeScreen(
                             }
                         }
                     }
+                    }
+                }
+            }
+        }
+        // Sleek frosted pinned bar fading in as the large display title collapses
+        if (collapseFraction > 0.45f) {
+            val barAlpha = ((collapseFraction - 0.45f) / 0.55f).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .widthIn(max = 648.dp)
+                    .graphicsLayer {
+                        alpha = barAlpha
+                        translationY = (1f - barAlpha) * -14.dp.toPx()
+                    }
+            ) {
+                GlassCapsule(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(50),
+                    elevation = 8.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.ink
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            GlassIconCapsule(
+                                icon = Icons.Rounded.Insights,
+                                contentDescription = "Listening insights",
+                                onClick = onOpenInsights,
+                                motionStyle = com.example.ui.components.IconMotionStyle.BAR_WAVE,
+                                iconSize = 18.dp
+                            )
+                            GlassIconCapsule(
+                                icon = Icons.Rounded.Settings,
+                                contentDescription = "Settings",
+                                onClick = onOpenAppPreferences,
+                                motionStyle = com.example.ui.components.IconMotionStyle.GEAR_RATCHET,
+                                iconSize = 18.dp
+                            )
+                        }
                     }
                 }
             }

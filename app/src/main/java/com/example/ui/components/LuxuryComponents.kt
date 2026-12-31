@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -31,11 +33,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +54,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -71,9 +79,42 @@ import java.io.File
 @Composable
 fun IvoryAtmosphereBackground(
     modifier: Modifier = Modifier,
-    ambientTint: Color = LocalHydrogenPalette.current.highlight.copy(alpha = 0.20f)
+    ambientTint: Color = LocalHydrogenPalette.current.highlight.copy(alpha = 0.20f),
+    secondaryTint: Color? = null,
+    isPlaying: Boolean = false,
+    bassEnergyFlow: kotlinx.coroutines.flow.StateFlow<Float>? = null
 ) {
     val palette = LocalHydrogenPalette.current
+    val reducedMotion = rememberReducedMotion()
+    val liveBassState = bassEnergyFlow?.collectAsStateWithLifecycle()
+    val bass = if (isPlaying) (liveBassState?.value ?: 0f).coerceIn(0f, 1f) else 0f
+
+    val driftTransition = if (!reducedMotion) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "aurora_drift")
+    } else {
+        null
+    }
+    val driftPhase by if (driftTransition != null) {
+        driftTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = tween(durationMillis = if (isPlaying) 14_000 else 22_000, easing = androidx.compose.animation.core.LinearEasing),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+            ),
+            label = "aurora_phase"
+        )
+    } else {
+        remember { mutableFloatStateOf(0f) }
+    }
+
+    val grainPoints = remember {
+        val rng = java.util.Random(42L)
+        List(72) {
+            Offset(rng.nextFloat(), rng.nextFloat()) to (0.018f + rng.nextFloat() * 0.022f)
+        }
+    }
+
     Canvas(
         modifier = modifier
             .fillMaxSize()
@@ -88,29 +129,69 @@ fun IvoryAtmosphereBackground(
             )
     ) {
         if (size.width <= 1f || size.height <= 1f) return@Canvas
-        val primaryRadius = (size.width * 0.95f).coerceAtLeast(1f)
-        val secondaryRadius = (size.width * 0.85f).coerceAtLeast(1f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(ambientTint, Color.Transparent),
-                center = Offset(size.width * 0.85f, size.height * 0.14f),
-                radius = primaryRadius
-            ),
-            radius = primaryRadius,
-            center = Offset(size.width * 0.85f, size.height * 0.14f)
-        )
+        val dx1 = if (reducedMotion) 0f else cos(driftPhase.toDouble()).toFloat() * 0.09f
+        val dy1 = if (reducedMotion) 0f else sin((driftPhase * 0.7f).toDouble()).toFloat() * 0.06f
+        val dx2 = if (reducedMotion) 0f else sin((driftPhase * 0.8f).toDouble()).toFloat() * 0.10f
+        val dy2 = if (reducedMotion) 0f else cos((driftPhase * 0.6f).toDouble()).toFloat() * 0.07f
+
+        val breathBoost = 1f + bass * 0.28f
+        val primaryAlphaScale = 1f + bass * 0.65f
+        val orb1Center = Offset(size.width * (0.82f + dx1), size.height * (0.16f + dy1))
+        val primaryRadius = (size.width * 0.98f * breathBoost).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    palette.mist.copy(alpha = if (palette.isDark) 0.55f else 0.45f),
+                    ambientTint.copy(alpha = (ambientTint.alpha * primaryAlphaScale).coerceAtMost(0.42f)),
                     Color.Transparent
                 ),
-                center = Offset(size.width * 0.12f, size.height * 0.82f),
+                center = orb1Center,
+                radius = primaryRadius
+            ),
+            radius = primaryRadius,
+            center = orb1Center
+        )
+
+        val orb2Color = secondaryTint ?: palette.mist.copy(alpha = if (palette.isDark) 0.52f else 0.44f)
+        val orb2Center = Offset(size.width * (0.16f + dx2), size.height * (0.80f + dy2))
+        val secondaryRadius = (size.width * 0.90f * (1f + bass * 0.22f)).coerceAtLeast(1f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    orb2Color.copy(alpha = (orb2Color.alpha * (1f + bass * 0.45f)).coerceAtMost(0.40f)),
+                    Color.Transparent
+                ),
+                center = orb2Center,
                 radius = secondaryRadius
             ),
             radius = secondaryRadius,
-            center = Offset(size.width * 0.12f, size.height * 0.82f)
+            center = orb2Center
         )
+
+        // Subtle drifting top metallic velvet sheen
+        if (!reducedMotion) {
+            val sheenX = size.width * (0.5f + sin((driftPhase * 0.5f).toDouble()).toFloat() * 0.45f)
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        palette.highlight.copy(alpha = if (palette.isDark) 0.045f + bass * 0.03f else 0.075f + bass * 0.04f),
+                        Color.Transparent
+                    ),
+                    start = Offset(sheenX - size.width * 0.45f, 0f),
+                    end = Offset(sheenX + size.width * 0.25f, size.height * 0.55f)
+                )
+            )
+        }
+
+        // Tactile paper / velvet grain stipple
+        val grainColor = if (palette.isDark) Color.White else palette.ink
+        grainPoints.forEach { (norm, alpha) ->
+            drawCircle(
+                color = grainColor.copy(alpha = alpha),
+                radius = 1.15.dp.toPx(),
+                center = Offset(norm.x * size.width, norm.y * size.height)
+            )
+        }
     }
 }
 
@@ -285,7 +366,8 @@ fun GlassIconCapsule(
     active: Boolean = false,
     darkCinema: Boolean = false,
     iconSize: Dp = 20.dp,
-    nudgeDirectionX: Float = 0f
+    nudgeDirectionX: Float = 0f,
+    motionStyle: IconMotionStyle = IconMotionStyle.NONE
 ) {
     val palette = LocalHydrogenPalette.current
     val reducedMotion = rememberReducedMotion()
@@ -293,21 +375,37 @@ fun GlassIconCapsule(
     val useDark = darkCinema || palette.isDark
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val nudgeX = remember { Animatable(0f) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = 520f),
+
+    val effectiveMotion = when {
+        motionStyle != IconMotionStyle.NONE -> motionStyle
+        nudgeDirectionX < 0f -> IconMotionStyle.CONVEYOR_LEFT
+        nudgeDirectionX > 0f -> IconMotionStyle.CONVEYOR_RIGHT
+        else -> IconMotionStyle.NONE
+    }
+
+    val capsuleNudgeX = remember { Animatable(0f) }
+    val iconTranslateX = remember { Animatable(0f) }
+    val iconTranslateY = remember { Animatable(0f) }
+    val iconRotationZ = remember { Animatable(0f) }
+    val iconScaleX = remember { Animatable(1f) }
+    val iconScaleY = remember { Animatable(1f) }
+    val burstProgress = remember { Animatable(1f) }
+    var sheenTrigger by remember { mutableIntStateOf(0) }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && !reducedMotion) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 480f),
         label = "icon_capsule_press"
     )
 
     val bgColor by animateColorAsState(
         targetValue = when {
-            active && useDark -> palette.primary.copy(alpha = 0.30f)
-            active -> palette.highlight.copy(alpha = 0.34f)
+            active && useDark -> palette.primary.copy(alpha = 0.34f)
+            active -> palette.highlight.copy(alpha = 0.38f)
             darkCinema -> VideoGlassFill
             else -> palette.glassFillBottom
         },
-        animationSpec = tween(160),
+        animationSpec = tween(180),
         label = "icon_capsule_bg"
     )
 
@@ -318,50 +416,194 @@ fun GlassIconCapsule(
             darkCinema -> VideoIvoryText
             else -> palette.ink
         },
-        animationSpec = tween(160),
+        animationSpec = tween(180),
         label = "icon_capsule_tint"
     )
 
     val borderColor = when {
-        active -> palette.primary.copy(alpha = 0.65f)
+        active -> palette.primary.copy(alpha = 0.72f)
         darkCinema -> VideoGlassBorder
         else -> palette.glassBorderMid
     }
 
-    Surface(
-        onClick = {
-            if (!reducedMotion && nudgeDirectionX != 0f) {
+    fun triggerIconMotion() {
+        if (reducedMotion) return
+        when (effectiveMotion) {
+            IconMotionStyle.CONVEYOR_LEFT, IconMotionStyle.CONVEYOR_RIGHT -> {
+                val dir = if (effectiveMotion == IconMotionStyle.CONVEYOR_RIGHT) 1f else -1f
                 scope.launch {
-                    nudgeX.snapTo(nudgeDirectionX * 6f)
-                    nudgeX.animateTo(0f, spring(dampingRatio = 0.52f, stiffness = 460f))
+                    capsuleNudgeX.snapTo(dir * 7f)
+                    capsuleNudgeX.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 380f))
+                }
+                scope.launch {
+                    iconTranslateX.animateTo(dir * 22f, tween(durationMillis = 120, easing = FastOutSlowInEasing))
+                    iconTranslateX.snapTo(-dir * 22f)
+                    iconTranslateX.animateTo(0f, spring(dampingRatio = 0.56f, stiffness = 420f))
                 }
             }
-            onClick()
-        },
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+            IconMotionStyle.SPARKLE_FLARE -> {
+                sheenTrigger++
+                scope.launch {
+                    burstProgress.snapTo(0f)
+                    burstProgress.animateTo(1f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
+                }
+                scope.launch {
+                    iconScaleX.snapTo(1.42f)
+                    iconScaleY.snapTo(1.42f)
+                    iconScaleX.animateTo(1f, spring(dampingRatio = 0.46f, stiffness = 360f))
+                    iconScaleY.animateTo(1f, spring(dampingRatio = 0.46f, stiffness = 360f))
+                }
+                scope.launch {
+                    iconRotationZ.snapTo(0f)
+                    iconRotationZ.animateTo(180f, spring(dampingRatio = 0.52f, stiffness = 320f))
+                    iconRotationZ.snapTo(0f)
+                }
             }
-            .size(48.dp)
-            .let { if (testTag != null) it.testTag(testTag) else it },
-        shape = CircleShape,
-        color = bgColor,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = if (useDark) 0.dp else 4.dp,
-        interactionSource = interactionSource
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier
-                    .size(iconSize)
-                    .graphicsLayer {
-                        translationX = nudgeX.value.dp.toPx()
+            IconMotionStyle.STAMP_DROP -> {
+                scope.launch {
+                    burstProgress.snapTo(0f)
+                    burstProgress.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
+                }
+                scope.launch {
+                    iconTranslateY.snapTo(-6f)
+                    iconTranslateY.animateTo(7f, tween(durationMillis = 110, easing = FastOutSlowInEasing))
+                    iconTranslateY.animateTo(0f, spring(dampingRatio = 0.42f, stiffness = 420f))
+                }
+                scope.launch {
+                    iconScaleY.snapTo(1.22f)
+                    iconScaleY.animateTo(0.86f, tween(durationMillis = 100))
+                    iconScaleY.animateTo(1f, spring(dampingRatio = 0.48f, stiffness = 380f))
+                }
+            }
+            IconMotionStyle.FAN_LIFT -> {
+                scope.launch {
+                    burstProgress.snapTo(0f)
+                    burstProgress.animateTo(1f, tween(durationMillis = 420, easing = FastOutSlowInEasing))
+                }
+                scope.launch {
+                    iconRotationZ.snapTo(-14f)
+                    iconRotationZ.animateTo(10f, tween(durationMillis = 110))
+                    iconRotationZ.animateTo(0f, spring(dampingRatio = 0.46f, stiffness = 380f))
+                }
+                scope.launch {
+                    iconTranslateY.snapTo(-5f)
+                    iconTranslateY.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 400f))
+                }
+            }
+            IconMotionStyle.RADAR_SWEEP -> {
+                scope.launch {
+                    burstProgress.snapTo(0f)
+                    burstProgress.animateTo(1f, tween(durationMillis = 620, easing = FastOutSlowInEasing))
+                }
+                scope.launch {
+                    val start = iconRotationZ.value
+                    iconRotationZ.animateTo(start + 360f, spring(dampingRatio = 0.62f, stiffness = 240f))
+                }
+            }
+            IconMotionStyle.GEAR_RATCHET -> {
+                sheenTrigger++
+                scope.launch {
+                    val start = iconRotationZ.value
+                    iconRotationZ.animateTo(start + 120f, spring(dampingRatio = 0.50f, stiffness = 340f))
+                }
+            }
+            IconMotionStyle.BAR_WAVE -> {
+                scope.launch {
+                    iconScaleY.snapTo(0.45f)
+                    iconScaleY.animateTo(1.28f, tween(durationMillis = 130, easing = FastOutSlowInEasing))
+                    iconScaleY.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 380f))
+                }
+                scope.launch {
+                    iconTranslateY.snapTo(-3f)
+                    iconTranslateY.animateTo(0f, spring(dampingRatio = 0.52f, stiffness = 400f))
+                }
+            }
+            IconMotionStyle.NONE -> Unit
+        }
+    }
+
+    Box(modifier = modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        val bp = burstProgress.value
+        if (!reducedMotion && bp in 0.001f..0.999f) {
+            Canvas(modifier = Modifier.size(72.dp)) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                when (effectiveMotion) {
+                    IconMotionStyle.SPARKLE_FLARE -> {
+                        val inner = size.minDimension * (0.28f + 0.14f * bp)
+                        val outer = size.minDimension * (0.34f + 0.18f * bp)
+                        for (i in 0 until 6) {
+                            val angle = (i * 60.0 + 15.0) * PI / 180.0
+                            drawLine(
+                                color = palette.highlight.copy(alpha = (1f - bp) * 0.92f),
+                                start = Offset(cx + cos(angle).toFloat() * inner, cy + sin(angle).toFloat() * inner),
+                                end = Offset(cx + cos(angle).toFloat() * outer, cy + sin(angle).toFloat() * outer),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
                     }
-            )
+                    IconMotionStyle.RADAR_SWEEP,
+                    IconMotionStyle.STAMP_DROP,
+                    IconMotionStyle.FAN_LIFT -> {
+                        val r = size.minDimension * (0.30f + 0.22f * bp)
+                        drawCircle(
+                            color = palette.primary.copy(alpha = (1f - bp) * 0.65f),
+                            radius = r,
+                            style = Stroke(width = (2.2.dp.toPx() * (1f - bp * 0.65f)).coerceAtLeast(0.8f))
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        Surface(
+            onClick = {
+                triggerIconMotion()
+                onClick()
+            },
+            modifier = Modifier
+                .size(48.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                    translationX = capsuleNudgeX.value.dp.toPx()
+                }
+                .let { if (testTag != null) it.testTag(testTag) else it },
+            shape = CircleShape,
+            color = bgColor,
+            border = BorderStroke(1.dp, borderColor),
+            shadowElevation = if (useDark) 0.dp else 4.dp,
+            interactionSource = interactionSource
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .goldSheenSweep(
+                        trigger = sheenTrigger,
+                        enabled = effectiveMotion == IconMotionStyle.GEAR_RATCHET || effectiveMotion == IconMotionStyle.SPARKLE_FLARE
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = tint,
+                    modifier = Modifier
+                        .size(iconSize)
+                        .graphicsLayer {
+                            translationX = iconTranslateX.value.dp.toPx()
+                            translationY = iconTranslateY.value.dp.toPx()
+                            rotationZ = iconRotationZ.value
+                            scaleX = iconScaleX.value
+                            scaleY = iconScaleY.value
+                            if (effectiveMotion == IconMotionStyle.BAR_WAVE) {
+                                transformOrigin = TransformOrigin(0.5f, 1f)
+                            }
+                        }
+                )
+            }
         }
     }
 }

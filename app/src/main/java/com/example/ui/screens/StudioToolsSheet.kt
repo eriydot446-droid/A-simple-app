@@ -1,12 +1,19 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,18 +56,25 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -74,14 +88,18 @@ import com.example.studio.StudioExportState
 import com.example.studio.StudioMath
 import com.example.studio.StudioToolMode
 import com.example.studio.VideoResolutionPreset
+import com.example.ui.components.AnimatedValueLabel
 import com.example.ui.components.GlassCapsule
 import com.example.ui.components.GlassCapsuleButton
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.SubtleTagChip
+import com.example.ui.components.pressSpring
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.formatDuration
 import com.example.ui.theme.AlabasterCard
 import com.example.ui.theme.LocalHydrogenPalette
 import com.example.ui.theme.TabularTimestampStyle
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -131,6 +149,43 @@ fun StudioToolsSheet(
     val endMs = (endFrac * durationMs).toLong().coerceIn((startMs + 500L).coerceAtMost(durationMs), durationMs)
     val clipMs = (endMs - startMs).coerceAtLeast(0L)
     val isRunning = exportState is StudioExportState.Running
+    val reducedMotion = rememberReducedMotion()
+    val studioScope = rememberCoroutineScope()
+    val rotateSpinTarget = remember(item.id) { mutableFloatStateOf(0f) }
+    val rotateAnim by animateFloatAsState(
+        targetValue = rotateSpinTarget.floatValue,
+        animationSpec = spring(dampingRatio = 0.46f, stiffness = 340f),
+        label = "studio_rotate_spin"
+    )
+    val muteShakeX = remember { Animatable(0f) }
+    val unmuteWave = remember { Animatable(1f) }
+    val unmutePop = remember { Animatable(1f) }
+    val exportIconTilt = remember { Animatable(0f) }
+    val exportIconScale = remember { Animatable(1f) }
+    val exportInteraction = remember { MutableInteractionSource() }
+    var muteHasInteracted by remember(item.id) { mutableStateOf(false) }
+
+    LaunchedEffect(muteAudio) {
+        if (!muteHasInteracted) {
+            muteHasInteracted = true
+            return@LaunchedEffect
+        }
+        if (reducedMotion) return@LaunchedEffect
+        if (muteAudio) {
+            muteShakeX.snapTo(-6f)
+            muteShakeX.animateTo(6f, tween(55))
+            muteShakeX.animateTo(-4f, tween(50))
+            muteShakeX.animateTo(3f, tween(45))
+            muteShakeX.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 460f))
+        } else {
+            launch {
+                unmutePop.snapTo(1.34f)
+                unmutePop.animateTo(1f, spring(dampingRatio = 0.44f, stiffness = 380f))
+            }
+            unmuteWave.snapTo(0f)
+            unmuteWave.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+        }
+    }
 
     val outputIsAudio = !isVideo || mode == StudioToolMode.EXTRACT_AUDIO
 
@@ -605,6 +660,7 @@ fun StudioToolsSheet(
                                             if (!isRunning) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 rotationDegrees = (rotationDegrees + 90) % 360
+                                                rotateSpinTarget.floatValue += 90f
                                             }
                                         },
                                         isPrimary = false,
@@ -614,9 +670,15 @@ fun StudioToolsSheet(
                                             imageVector = Icons.AutoMirrored.Rounded.RotateRight,
                                             contentDescription = "Rotate 90 degrees",
                                             tint = palette.deepAccent,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .graphicsLayer {
+                                                    rotationZ = if (reducedMotion) 0f else rotateAnim
+                                                }
                                         )
-                                        Text("${rotationDegrees}°", color = palette.ink)
+                                        AnimatedValueLabel(text = "${rotationDegrees}°") { degLabel ->
+                                            Text(degLabel, color = palette.ink)
+                                        }
                                     }
                                 }
                                 HorizontalDivider(color = palette.divider.copy(alpha = 0.45f))
@@ -647,12 +709,33 @@ fun StudioToolsSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = if (muteAudio) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                                            contentDescription = null,
-                                            tint = if (muteAudio) palette.inkMuted else palette.deepAccent,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier.size(28.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (unmuteWave.value < 0.99f && !muteAudio) {
+                                                Canvas(modifier = Modifier.size(28.dp)) {
+                                                    val t = unmuteWave.value
+                                                    drawCircle(
+                                                        color = palette.primary.copy(alpha = (1f - t) * 0.65f),
+                                                        radius = size.minDimension * (0.28f + 0.42f * t),
+                                                        style = Stroke(width = 2.dp.toPx() * (1f - t * 0.5f))
+                                                    )
+                                                }
+                                            }
+                                            Icon(
+                                                imageVector = if (muteAudio) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                                contentDescription = null,
+                                                tint = if (muteAudio) palette.inkMuted else palette.deepAccent,
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .graphicsLayer {
+                                                        translationX = muteShakeX.value.dp.toPx()
+                                                        scaleX = unmutePop.value
+                                                        scaleY = unmutePop.value
+                                                    }
+                                            )
+                                        }
                                         Column {
                                             Text(
                                                 text = "Mute video audio",
@@ -762,10 +845,65 @@ fun StudioToolsSheet(
                 StudioToolMode.EXTRACT_AUDIO -> Icons.Rounded.Audiotrack
             }
 
-            GlassCapsuleButton(
-                onClick = {
-                    if (!isRunning) {
+            val exportProgress = if (exportState is StudioExportState.Running) {
+                exportState.progress.coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val animatedExportProgress by animateFloatAsState(
+                targetValue = exportProgress,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                label = "studio_export_fill"
+            )
+            val isExportSuccess = exportState is StudioExportState.Success
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .pressSpring(exportInteraction, pressedScale = 0.94f)
+                    .shadow(8.dp, RoundedCornerShape(50), ambientColor = palette.shadow, spotColor = palette.shadow)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        Brush.linearGradient(
+                            if (isRunning) {
+                                listOf(palette.deepAccent.copy(alpha = 0.62f), palette.primary.copy(alpha = 0.45f))
+                            } else {
+                                listOf(palette.highlight, palette.primary, palette.deepAccent)
+                            }
+                        )
+                    )
+                    .border(
+                        width = 0.9.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.52f), Color.Transparent)
+                        ),
+                        shape = RoundedCornerShape(50)
+                    )
+                    .testTag("studio_export_button")
+                    .clickable(
+                        interactionSource = exportInteraction,
+                        indication = null,
+                        enabled = !isRunning
+                    ) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (!reducedMotion) {
+                            studioScope.launch {
+                                if (mode == StudioToolMode.TRIM_EDIT) {
+                                    exportIconTilt.snapTo(-22f)
+                                    exportIconTilt.animateTo(12f, tween(80))
+                                    exportIconTilt.animateTo(0f, spring(dampingRatio = 0.44f, stiffness = 380f))
+                                } else {
+                                    exportIconTilt.snapTo(18f)
+                                    exportIconTilt.animateTo(0f, spring(dampingRatio = 0.46f, stiffness = 380f))
+                                }
+                            }
+                            studioScope.launch {
+                                exportIconScale.snapTo(0.76f)
+                                exportIconScale.animateTo(1.26f, tween(90))
+                                exportIconScale.animateTo(1f, spring(dampingRatio = 0.46f, stiffness = 380f))
+                            }
+                        }
                         onExport(
                             MediaStudioConfig(
                                 mode = mode,
@@ -782,23 +920,50 @@ fun StudioToolsSheet(
                                 pitchSemitones = pitchSemitones
                             )
                         )
-                    }
-                },
-                isPrimary = true,
-                testTag = "studio_export_button",
-                modifier = Modifier.fillMaxWidth()
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = ctaIcon,
-                    contentDescription = null,
-                    tint = AlabasterCard,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = if (isRunning) "Exporting…" else ctaLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = AlabasterCard
-                )
+                if (isRunning && animatedExportProgress > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                scaleX = animatedExportProgress
+                            }
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(palette.primary, palette.highlight)
+                                )
+                            )
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isExportSuccess) Icons.Rounded.CheckCircle else ctaIcon,
+                        contentDescription = null,
+                        tint = AlabasterCard,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer {
+                                rotationZ = exportIconTilt.value
+                                scaleX = exportIconScale.value
+                                scaleY = exportIconScale.value
+                            }
+                    )
+                    Text(
+                        text = when {
+                            isRunning -> "Exporting ${(animatedExportProgress * 100).toInt()}%"
+                            isExportSuccess -> "Saved Copy — Export Again"
+                            else -> ctaLabel
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AlabasterCard
+                    )
+                }
             }
 
             Text(

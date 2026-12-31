@@ -98,13 +98,17 @@ data class EqBandInfo(
 enum class AppThemeMode(val label: String) {
     IVORY("Ivory"),
     OBSIDIAN("Obsidian"),
+    OLED("OLED Black"),
     SYSTEM("System")
 }
 
 enum class ThemeAccent(val label: String) {
     CHAMPAGNE("Champagne"),
     ROSE_GOLD("Rose Gold"),
-    VIOLET("Violet")
+    VIOLET("Violet"),
+    EMERALD("Emerald"),
+    SAPPHIRE("Sapphire"),
+    DYNAMIC("Artwork")
 }
 
 enum class AppIconStyle(val label: String) {

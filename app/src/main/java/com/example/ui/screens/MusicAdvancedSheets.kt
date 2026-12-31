@@ -476,19 +476,34 @@ fun FullScreenLyricsSheet(
                 ) {
                     itemsIndexed(state.lyrics, key = { idx, line -> "fl_${idx}_${line.timestampMs}" }) { idx, line ->
                         val isActive = idx == activeIdx
+                        val nextTs = state.lyrics.getOrNull(idx + 1)?.timestampMs ?: (line.timestampMs + 4000L)
+                        val spanMs = (nextTs - line.timestampMs).coerceAtLeast(800L)
+                        val effPos = state.positionMs - state.settings.lyricsOffsetMs
+                        val lineProgress = if (isActive && line.timestampMs >= 0L) {
+                            ((effPos - line.timestampMs).toFloat() / spanMs.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(enabled = line.timestampMs >= 0L) { onSeek(line.timestampMs) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
+                            com.example.ui.components.KaraokeLyricLine(
                                 text = line.text,
-                                fontSize = (if (isActive) textSize.sp + 3f else textSize.sp).sp,
-                                lineHeight = (if (isActive) textSize.sp + 11f else textSize.sp + 8f).sp,
-                                color = if (isActive) palette.deepAccent else palette.inkMuted,
+                                isActive = isActive,
+                                distanceFromActive = if (activeIdx >= 0) kotlin.math.abs(idx - activeIdx) else 1,
+                                progress = lineProgress,
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontSize = (if (isActive) textSize.sp + 3f else textSize.sp).sp,
+                                    lineHeight = (if (isActive) textSize.sp + 11f else textSize.sp + 8f).sp
+                                ),
+                                activeColor = palette.deepAccent,
+                                highlightColor = palette.primary,
+                                inactiveColor = palette.inkMuted,
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.weight(1f)
                             )

@@ -98,9 +98,11 @@ import com.example.ui.components.pressSpring
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.AlabasterCard
 import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.LocalHydrogenPalette
 import com.example.ui.theme.OceanPrimary
 import com.example.ui.theme.RoseGoldPrimary
+import com.example.ui.theme.SapphirePrimary
 import com.example.ui.theme.VioletPrimary
 
 enum class SettingsTab(
@@ -296,6 +298,9 @@ fun SettingsSheet(
                                             ThemeAccent.CHAMPAGNE -> ChampagneGold
                                             ThemeAccent.ROSE_GOLD -> RoseGoldPrimary
                                             ThemeAccent.VIOLET -> VioletPrimary
+                                            ThemeAccent.EMERALD -> EmeraldPrimary
+                                            ThemeAccent.SAPPHIRE -> SapphirePrimary
+                                            ThemeAccent.DYNAMIC -> state.artworkAccentArgb?.let { Color(it) } ?: palette.primary
                                         }
                                         AccentSwatchChip(
                                             label = accent.label,
