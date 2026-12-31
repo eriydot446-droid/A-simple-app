@@ -3,8 +3,10 @@ package com.example.playback
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.PresetReverb
 import com.example.data.EqBandInfo
 import com.example.data.EqPreset
+import com.example.data.RoomReverbPreset
 
 /**
  * Safely manages Android Equalizer (presets + custom band levels), BassBoost, and
@@ -16,11 +18,13 @@ class AudioEffectsManager {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var presetReverb: PresetReverb? = null
 
     private var currentPreset: EqPreset = EqPreset.FLAT
     private var customBandsMb: List<Int> = emptyList()
     private var bassStrength: Int = 0
     private var loudnessGainMb: Int = 0
+    private var currentReverb: RoomReverbPreset = RoomReverbPreset.NONE
 
     fun attach(audioSessionId: Int) {
         if (audioSessionId <= 0 || audioSessionId == sessionId) return
@@ -35,6 +39,9 @@ class AudioEffectsManager {
         runCatching {
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply { enabled = false }
         }
+        runCatching {
+            presetReverb = PresetReverb(0, audioSessionId).apply { enabled = false }
+        }
         if (customBandsMb.isNotEmpty()) {
             applyCustomBands(customBandsMb)
         } else {
@@ -42,6 +49,7 @@ class AudioEffectsManager {
         }
         applyBassBoost(bassStrength)
         applyLoudnessGain(loudnessGainMb)
+        applyReverbPreset(currentReverb)
     }
 
     fun getBandMetadata(): List<EqBandInfo> {
@@ -159,6 +167,35 @@ class AudioEffectsManager {
         }
     }
 
+    fun applyReverbPreset(preset: RoomReverbPreset) {
+        currentReverb = preset
+        val rv = presetReverb ?: return
+        runCatching {
+            when (preset) {
+                RoomReverbPreset.NONE -> {
+                    rv.preset = PresetReverb.PRESET_NONE
+                    rv.enabled = false
+                }
+                RoomReverbPreset.SMALL_ROOM -> {
+                    rv.preset = PresetReverb.PRESET_SMALLROOM
+                    rv.enabled = true
+                }
+                RoomReverbPreset.MEDIUM_ROOM -> {
+                    rv.preset = PresetReverb.PRESET_MEDIUMROOM
+                    rv.enabled = true
+                }
+                RoomReverbPreset.LARGE_HALL -> {
+                    rv.preset = PresetReverb.PRESET_LARGEHALL
+                    rv.enabled = true
+                }
+                RoomReverbPreset.PLATE -> {
+                    rv.preset = PresetReverb.PRESET_PLATE
+                    rv.enabled = true
+                }
+            }
+        }
+    }
+
     private fun presetLevelForFraction(frac: Float, preset: EqPreset, minLv: Int, maxLv: Int): Int {
         val targetRatio = when (preset) {
             EqPreset.FLAT -> 0f
@@ -194,9 +231,11 @@ class AudioEffectsManager {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
         runCatching { loudnessEnhancer?.release() }
+        runCatching { presetReverb?.release() }
         equalizer = null
         bassBoost = null
         loudnessEnhancer = null
+        presetReverb = null
         sessionId = 0
     }
 }

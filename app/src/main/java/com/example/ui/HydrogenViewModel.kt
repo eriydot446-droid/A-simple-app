@@ -2,7 +2,10 @@ package com.example.ui
 
 import android.app.Application
 import android.content.ComponentName
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -29,8 +32,10 @@ import com.example.data.HomeSortMode
 import com.example.data.HydrogenDatabase
 import com.example.data.HydrogenTab
 import com.example.data.LibraryFilter
+import com.example.data.LibrarySortMode
 import com.example.data.LyricsParser
 import com.example.data.LyricLine
+import com.example.data.MediaBookmarkEntity
 import com.example.data.MediaItemEntity
 import com.example.data.MediaRepository
 import com.example.data.MediaTrackInfo
@@ -40,20 +45,28 @@ import com.example.data.PlayerSettingsEntity
 import com.example.data.PlaylistSummary
 import com.example.data.PlaylistTrackCrossRef
 import com.example.data.RepeatModeState
+import com.example.data.RoomReverbPreset
 import com.example.data.SleepTimerOption
 import com.example.data.SmartPlaylistKind
 import com.example.data.SubtitleSizeOption
 import com.example.data.ThemeAccent
 import com.example.data.VideoAspectMode
 import com.example.data.VideoBrowseMode
+import com.example.data.VisualizerColorMode
 import com.example.playback.BassEnergyBus
 import com.example.playback.HydrogenPlaybackService
 import com.example.playback.PlaybackEngineBridge
+import com.example.studio.AudioWaveformExtractor
+import com.example.studio.MediaStudioConfig
+import com.example.studio.MediaStudioEngine
+import com.example.studio.StudioExportState
 import com.example.util.AppIconSwitcher
 import com.example.widget.HydrogenMiniWidgetProvider
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,6 +74,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.abs
 
@@ -108,8 +122,14 @@ data class HydrogenUiState(
     val showSettingsSheet: Boolean = false,
     val showSleepSheet: Boolean = false,
     val showTracksSheet: Boolean = false,
+    val showInsightsSheet: Boolean = false,
+    val showBookmarksSheet: Boolean = false,
+    val activeBookmarks: List<MediaBookmarkEntity> = emptyList(),
     val editingMetadataItem: MediaItemEntity? = null,
     val pendingMetadataCoverUri: Uri? = null,
+    val studioToolItem: MediaItemEntity? = null,
+    val studioWaveform: List<Float> = emptyList(),
+    val studioExportState: StudioExportState = StudioExportState.Idle,
     val sleepTimerOption: SleepTimerOption = SleepTimerOption.OFF,
     val sleepRemainingSec: Int = 0,
     val isSleepFadingOut: Boolean = false,
@@ -158,8 +178,23 @@ data class HydrogenUiState(
         get() = if (homeSearchQuery.isBlank()) {
             emptyList()
         } else {
+            val needle = homeSearchQuery.trim().lowercase()
             allMedia.filter { matchesQuery(it, homeSearchQuery) }
-                .sortedByDescending { it.lastPlayedAt ?: it.addedAt }
+                .sortedWith(
+                    compareBy<MediaItemEntity> { item ->
+                        val title = item.title.lowercase()
+                        val artist = item.artist.lowercase()
+                        val album = item.album.lowercase()
+                        when {
+                            title == needle -> 0
+                            title.startsWith(needle) -> 1
+                            title.contains(needle) -> 2
+                            artist.contains(needle) -> 3
+                            album.contains(needle) -> 4
+                            else -> 5
+                        }
+                    }.thenByDescending { it.lastPlayedAt ?: it.addedAt }
+                )
         }
 
     fun smartPlaylistTracks(kind: SmartPlaylistKind): List<MediaItemEntity> = when (kind) {
@@ -182,23 +217,22 @@ data class HydrogenUiState(
         get() = if (activeMedia?.isVideo == true) settings.videoPlaybackSpeed else settings.musicPlaybackSpeed
 
     val musicGroups: List<Pair<String, Int>>
-        get() = when (musicBrowseMode) {
-            MusicBrowseMode.ARTISTS -> audioItems.groupBy { it.artist.ifBlank { "Unknown Artist" } }
-                .map { it.key to it.value.size }.sortedBy { it.first.lowercase() }
-            MusicBrowseMode.ALBUMS -> audioItems.groupBy { it.album.ifBlank { "Unknown Album" } }
-                .map { it.key to it.value.size }.sortedBy { it.first.lowercase() }
-            MusicBrowseMode.FOLDERS -> audioItems.groupBy { it.displayFolder }
-                .map { it.key to it.value.size }.sortedBy { it.first.lowercase() }
-            else -> emptyList()
+        get() {
+            val grouped = when (musicBrowseMode) {
+                MusicBrowseMode.ARTISTS -> audioItems.groupBy { it.artist.ifBlank { "Unknown Artist" } }
+                MusicBrowseMode.ALBUMS -> audioItems.groupBy { it.album.ifBlank { "Unknown Album" } }
+                MusicBrowseMode.FOLDERS -> audioItems.groupBy { it.displayFolder }
+                else -> return emptyList()
+            }
+            return sortGroups(grouped, settings.musicSort)
         }
 
     val videoFolders: List<Pair<String, Int>>
-        get() = videoItems.groupBy { it.displayFolder }
-            .map { it.key to it.value.size }
-            .sortedBy { it.first.lowercase() }
+        get() = sortGroups(videoItems.groupBy { it.displayFolder }, settings.videoSort)
 
     val filteredAudioItems: List<MediaItemEntity>
         get() {
+            val isCustomPlaylistOrder = musicBrowseMode == MusicBrowseMode.PLAYLISTS && activeSmartPlaylist == null
             val base = when (musicBrowseMode) {
                 MusicBrowseMode.ALL -> audioItems
                 MusicBrowseMode.FAVORITES -> audioItems.filter { it.isFavorite }
@@ -216,19 +250,20 @@ data class HydrogenUiState(
                     }
                 }
                 MusicBrowseMode.ARTISTS -> {
-                    val group = selectedMusicGroup ?: return audioItems
+                    val group = selectedMusicGroup ?: return audioItems.sortedByLibraryMode(settings.musicSort)
                     audioItems.filter { it.artist.ifBlank { "Unknown Artist" } == group }
                 }
                 MusicBrowseMode.ALBUMS -> {
-                    val group = selectedMusicGroup ?: return audioItems
+                    val group = selectedMusicGroup ?: return audioItems.sortedByLibraryMode(settings.musicSort)
                     audioItems.filter { it.album.ifBlank { "Unknown Album" } == group }
                 }
                 MusicBrowseMode.FOLDERS -> {
-                    val group = selectedMusicGroup ?: return audioItems
+                    val group = selectedMusicGroup ?: return audioItems.sortedByLibraryMode(settings.musicSort)
                     audioItems.filter { it.displayFolder == group }
                 }
             }
-            return base.filter { matchesQuery(it, musicSearchQuery) }
+            val matched = base.filter { matchesQuery(it, musicSearchQuery) }
+            return if (isCustomPlaylistOrder) matched else matched.sortedByLibraryMode(settings.musicSort)
         }
 
     val filteredVideoItems: List<MediaItemEntity>
@@ -242,6 +277,7 @@ data class HydrogenUiState(
                 }
             }
             return base.filter { matchesQuery(it, videoSearchQuery) }
+                .sortedByLibraryMode(settings.videoSort)
         }
 
     val currentProgress: Float
@@ -252,6 +288,51 @@ data class HydrogenUiState(
 
     val isSleepTimerActive: Boolean
         get() = sleepTimerOption != SleepTimerOption.OFF
+
+    private fun sortGroups(
+        grouped: Map<String, List<MediaItemEntity>>,
+        mode: LibrarySortMode
+    ): List<Pair<String, Int>> {
+        val entries = grouped.entries.toList()
+        val sorted = when (mode) {
+            LibrarySortMode.RECENTLY_ADDED -> entries.sortedWith(
+                compareByDescending<Map.Entry<String, List<MediaItemEntity>>> { e ->
+                    e.value.maxOfOrNull { it.addedAt } ?: 0L
+                }.thenBy { it.key.lowercase() }
+            )
+            LibrarySortMode.TITLE, LibrarySortMode.ARTIST -> entries.sortedBy { it.key.lowercase() }
+            LibrarySortMode.DURATION -> entries.sortedWith(
+                compareByDescending<Map.Entry<String, List<MediaItemEntity>>> { e ->
+                    e.value.sumOf { it.durationMs }
+                }.thenBy { it.key.lowercase() }
+            )
+            LibrarySortMode.MOST_PLAYED -> entries.sortedWith(
+                compareByDescending<Map.Entry<String, List<MediaItemEntity>>> { e ->
+                    e.value.sumOf { it.playCount }
+                }.thenBy { it.key.lowercase() }
+            )
+        }
+        return sorted.map { it.key to it.value.size }
+    }
+
+    private fun List<MediaItemEntity>.sortedByLibraryMode(mode: LibrarySortMode): List<MediaItemEntity> = when (mode) {
+        LibrarySortMode.RECENTLY_ADDED -> sortedWith(
+            compareByDescending<MediaItemEntity> { it.addedAt }.thenBy { it.title.lowercase() }
+        )
+        LibrarySortMode.TITLE -> sortedBy { it.title.lowercase() }
+        LibrarySortMode.ARTIST -> sortedWith(
+            compareBy<MediaItemEntity> { it.artist.ifBlank { "Unknown Artist" }.lowercase() }
+                .thenBy { it.title.lowercase() }
+        )
+        LibrarySortMode.DURATION -> sortedWith(
+            compareByDescending<MediaItemEntity> { it.durationMs }.thenBy { it.title.lowercase() }
+        )
+        LibrarySortMode.MOST_PLAYED -> sortedWith(
+            compareByDescending<MediaItemEntity> { it.playCount }
+                .thenByDescending { it.lastPlayedAt ?: 0L }
+                .thenBy { it.title.lowercase() }
+        )
+    }
 
     private fun matchesQuery(item: MediaItemEntity, query: String): Boolean {
         if (query.isBlank()) return true
@@ -270,6 +351,14 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
 
     private val _uiState = MutableStateFlow(HydrogenUiState())
     val uiState: StateFlow<HydrogenUiState> = _uiState.asStateFlow()
+
+    // High-frequency telemetry streams read only by leaf animation/progress composables
+    // so the root screen does not recompose 31 times per second during playback.
+    private val _positionFlow = MutableStateFlow(0L)
+    val positionFlow: StateFlow<Long> = _positionFlow.asStateFlow()
+
+    private val _bassEnergyFlow = MutableStateFlow(0f)
+    val bassEnergyFlow: StateFlow<Float> = _bassEnergyFlow.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var _controller: MediaController? = null
@@ -298,6 +387,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
             pushWidgetUpdate()
             if (!isPlaying) {
                 BassEnergyBus.reset()
+                _bassEnergyFlow.value = 0f
                 _uiState.update { it.copy(bassEnergy = 0f) }
                 persistCurrentPosition()
             }
@@ -332,11 +422,13 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                 return
             }
             autoCrossfadeTriggeredForId = null
+            val curPos = _controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            _positionFlow.value = curPos
             _uiState.update {
                 it.copy(
                     activeMedia = matched,
                     durationMs = matched.durationMs.coerceAtLeast(_controller?.duration?.coerceAtLeast(0L) ?: 0L),
-                    positionMs = _controller?.currentPosition?.coerceAtLeast(0L) ?: 0L,
+                    positionMs = curPos,
                     abLoopStartMs = null,
                     abLoopEndMs = null,
                     externalSubtitleUri = null
@@ -354,10 +446,12 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         override fun onPlaybackStateChanged(playbackState: Int) {
             val ctrl = _controller ?: return
             val dur = ctrl.duration.takeIf { it > 0L } ?: _uiState.value.activeMedia?.durationMs ?: 0L
+            val curPos = ctrl.currentPosition.coerceAtLeast(0L)
+            _positionFlow.value = curPos
             _uiState.update {
                 it.copy(
                     durationMs = dur,
-                    positionMs = ctrl.currentPosition.coerceAtLeast(0L)
+                    positionMs = curPos
                 )
             }
             if (playbackState == Player.STATE_READY) {
@@ -374,6 +468,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
 
         override fun onPlayerError(error: PlaybackException) {
             val broken = _uiState.value.activeMedia
+            _bassEnergyFlow.value = 0f
             _uiState.update {
                 it.copy(
                     isPlaying = false,
@@ -457,7 +552,10 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                 }
                 PlaybackEngineBridge.applyBassBoost(settings.bassBoostStrength)
                 PlaybackEngineBridge.applyLoudnessGain(settings.loudnessGainMb)
+                PlaybackEngineBridge.applyReverbPreset(settings.reverbPresetEnum)
+                PlaybackEngineBridge.applyAudioBalance(settings.audioBalance)
                 PlaybackEngineBridge.setSkipSilence(settings.skipSilenceEnabled)
+                PlaybackEngineBridge.autoResumeOnHeadset = settings.autoResumeOnHeadset
                 _uiState.update { it.copy(eqBands = PlaybackEngineBridge.getEqBands()) }
             }
         }
@@ -502,6 +600,8 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
             var lastEmittedPos = -1L
             var lastEmittedDur = -1L
             var lastEmittedBass = -1f
+            var lastUiSecond = -1L
+            var lastUiDur = -1L
             while (isActive) {
                 val ctrl = _controller
                 val playing = ctrl?.isPlaying == true
@@ -511,18 +611,31 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                     val rawBass = BassEnergyBus.currentEnergy
                     smoothBass += (rawBass - smoothBass) * 0.45f
                     if (smoothBass < 0.004f && rawBass < 0.004f) smoothBass = 0f
-                    if (pos != lastEmittedPos || dur != lastEmittedDur || abs(smoothBass - lastEmittedBass) >= 0.004f) {
+
+                    // Push smooth 30Hz updates only to the dedicated leaf flows
+                    if (pos != lastEmittedPos) {
                         lastEmittedPos = pos
-                        lastEmittedDur = dur
+                        _positionFlow.value = pos
+                    }
+                    if (abs(smoothBass - lastEmittedBass) >= 0.005f) {
                         lastEmittedBass = smoothBass
+                        _bassEnergyFlow.value = smoothBass
+                    }
+
+                    // Throttle full-state uiState emissions to once per whole second (or duration change)
+                    val wholeSecond = pos / 1000L
+                    if (wholeSecond != lastUiSecond || dur != lastUiDur) {
+                        lastUiSecond = wholeSecond
+                        lastUiDur = dur
+                        lastEmittedDur = dur
                         _uiState.update {
                             it.copy(
                                 positionMs = pos,
-                                durationMs = dur,
-                                bassEnergy = smoothBass
+                                durationMs = dur
                             )
                         }
                     }
+
                     val now = System.currentTimeMillis()
                     if (now - lastSaveWallMs > 3000L && abs(pos - lastSavedPositionMs) > 1500L) {
                         lastSaveWallMs = now
@@ -538,6 +651,8 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                     if (loopA != null && loopB != null && loopB > loopA + 300L && pos >= loopB) {
                         ctrl.seekTo(loopA)
                         lastEmittedPos = loopA
+                        lastUiSecond = loopA / 1000L
+                        _positionFlow.value = loopA
                         _uiState.update { it.copy(positionMs = loopA) }
                     }
                     // Automatic pre-end crossfade for audio tracks
@@ -583,11 +698,16 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     if (smoothBass > 0.005f) {
                         smoothBass *= 0.8f
-                        _uiState.update { it.copy(bassEnergy = smoothBass) }
+                        lastEmittedBass = smoothBass
+                        _bassEnergyFlow.value = smoothBass
                         delay(32L)
-                    } else {
+                    } else if (lastEmittedBass != 0f) {
                         smoothBass = 0f
-                        delay(180L)
+                        lastEmittedBass = 0f
+                        _bassEnergyFlow.value = 0f
+                        delay(200L)
+                    } else {
+                        delay(200L)
                     }
                 }
             }
@@ -598,11 +718,13 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         val currentId = controller.currentMediaItem?.mediaId?.toLongOrNull()
         val matched = currentId?.let { id -> _uiState.value.allMedia.firstOrNull { it.id == id } }
         val active = matched ?: _uiState.value.activeMedia
+        val curPos = controller.currentPosition.coerceAtLeast(0L)
+        _positionFlow.value = curPos
         _uiState.update {
             it.copy(
                 activeMedia = active,
                 isPlaying = controller.isPlaying,
-                positionMs = controller.currentPosition.coerceAtLeast(0L),
+                positionMs = curPos,
                 durationMs = controller.duration.takeIf { d -> d > 0L } ?: it.durationMs
             )
         }
@@ -661,7 +783,8 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
             context = getApplication(),
             title = active?.title ?: "Hydrogen",
             subtitle = active?.artist ?: "Local Library",
-            isPlaying = state.isPlaying
+            isPlaying = state.isPlaying,
+            artworkRef = active?.artworkPath
         )
     }
 
@@ -698,6 +821,53 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
             playMedia(active)
         } else {
             selectTab(if (active.isVideo) HydrogenTab.VIDEO else HydrogenTab.MUSIC)
+        }
+    }
+
+    fun dismissMiniPlayer() {
+        persistCurrentPosition()
+        _controller?.pause()
+        _controller?.stop()
+        _uiState.update { it.copy(activeMedia = null, isPlaying = false) }
+    }
+
+    fun handleShortcutAction(action: String?) {
+        when (action) {
+            SHORTCUT_RESUME -> {
+                val target = _uiState.value.activeMedia ?: _uiState.value.continueItem
+                if (target != null) {
+                    if (_uiState.value.activeMedia?.id != target.id) {
+                        playMedia(target)
+                    } else {
+                        selectTab(if (target.isVideo) HydrogenTab.VIDEO else HydrogenTab.MUSIC)
+                        if (!_uiState.value.isPlaying) togglePlayPause()
+                    }
+                } else {
+                    selectTab(HydrogenTab.MUSIC)
+                }
+            }
+            SHORTCUT_FAVORITES -> {
+                _uiState.update {
+                    it.copy(
+                        currentTab = HydrogenTab.MUSIC,
+                        musicBrowseMode = MusicBrowseMode.FAVORITES,
+                        showMusicLibrarySheet = true
+                    )
+                }
+            }
+            SHORTCUT_VIDEOS -> selectTab(HydrogenTab.VIDEO)
+        }
+    }
+
+    fun handleExternalMediaIntent(uri: Uri, mimeType: String?) {
+        viewModelScope.launch {
+            val item = repository.resolveOrImportExternalUri(uri, mimeType)
+            if (item != null) {
+                playMedia(item)
+                showTransientNotice("Opened ${item.title}")
+            } else {
+                showTransientNotice("Could not open media file")
+            }
         }
     }
 
@@ -752,10 +922,31 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun importAudioFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanning = true) }
+            try {
+                val result = repository.importAudioUris(uris)
+                when {
+                    result.imported == 1 -> showTransientNotice("Imported 1 audio track")
+                    result.imported > 1 -> showTransientNotice("Imported ${result.imported} audio tracks")
+                    result.skippedDuplicates > 0 -> showTransientNotice("Selected audio is already in your library")
+                    else -> _uiState.update { it.copy(errorMessage = "Could not import selected audio.") }
+                }
+            } catch (_: Exception) {
+                _uiState.update { it.copy(errorMessage = "Could not import selected audio.") }
+            } finally {
+                _uiState.update { it.copy(isScanning = false) }
+            }
+        }
+    }
+
     fun playMedia(item: MediaItemEntity, customQueue: List<MediaItemEntity>? = null) {
         val pool = customQueue ?: if (item.isVideo) _uiState.value.videoItems else _uiState.value.audioItems
         val queue = if (pool.any { it.id == item.id }) pool else listOf(item)
         val targetTab = if (item.isVideo) HydrogenTab.VIDEO else HydrogenTab.MUSIC
+        _positionFlow.value = item.lastPositionMs
         _uiState.update {
             it.copy(
                 currentTab = targetTab,
@@ -988,6 +1179,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         if (dur - clamped > fadeHalf + 500L) {
             autoCrossfadeTriggeredForId = null
         }
+        _positionFlow.value = clamped
         _uiState.update { it.copy(positionMs = clamped) }
         _controller?.seekTo(clamped)
         _uiState.value.activeMedia?.id?.let { id ->
@@ -996,7 +1188,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun seekBy(deltaMs: Long) {
-        seekTo(_uiState.value.positionMs + deltaMs)
+        seekTo(_positionFlow.value + deltaMs)
     }
 
     fun skipNext() {
@@ -1160,6 +1352,48 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setVisualizerColorMode(mode: VisualizerColorMode) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(visualizerColorMode = mode.name) }
+        }
+    }
+
+    fun setMusicSortMode(mode: LibrarySortMode) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(musicSortMode = mode.name) }
+        }
+    }
+
+    fun setVideoSortMode(mode: LibrarySortMode) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(videoSortMode = mode.name) }
+        }
+    }
+
+    fun toggleAutoResumeOnHeadset() {
+        val next = !_uiState.value.settings.autoResumeOnHeadset
+        PlaybackEngineBridge.autoResumeOnHeadset = next
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(autoResumeOnHeadset = next) }
+        }
+        showTransientNotice(if (next) "Headset auto-resume on" else "Headset auto-resume off")
+    }
+
+    fun toggleHapticsEnabled() {
+        val next = !_uiState.value.settings.hapticsEnabled
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(hapticsEnabled = next) }
+        }
+        showTransientNotice(if (next) "Haptic feedback on" else "Haptic feedback off")
+    }
+
+    fun toggleAlbumArtHaloEnabled() {
+        val next = !_uiState.value.settings.albumArtHaloEnabled
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(albumArtHaloEnabled = next) }
+        }
+    }
+
     fun setThemeMode(mode: AppThemeMode) {
         viewModelScope.launch {
             repository.updateSettings { it.copy(themeMode = mode.name) }
@@ -1228,6 +1462,138 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
             repository.updateSettings { it.copy(skipSilenceEnabled = next) }
         }
         showTransientNotice(if (next) "Skip silence enabled" else "Skip silence off")
+    }
+
+    fun setAudioBalance(balance: Float) {
+        val clamped = balance.coerceIn(-1f, 1f)
+        val snapped = if (kotlin.math.abs(clamped) < 0.04f) 0f else clamped
+        PlaybackEngineBridge.applyAudioBalance(snapped)
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(audioBalance = snapped) }
+        }
+    }
+
+    fun setReverbPreset(preset: RoomReverbPreset) {
+        PlaybackEngineBridge.applyReverbPreset(preset)
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(reverbPreset = preset.code) }
+        }
+    }
+
+    fun setShowInsightsSheet(show: Boolean) {
+        _uiState.update { it.copy(showInsightsSheet = show) }
+    }
+
+    private var bookmarkObserverJob: Job? = null
+
+    fun setShowBookmarksSheet(show: Boolean) {
+        _uiState.update { it.copy(showBookmarksSheet = show) }
+        if (show) {
+            val mediaId = _uiState.value.activeMedia?.id
+            bookmarkObserverJob?.cancel()
+            if (mediaId != null) {
+                bookmarkObserverJob = viewModelScope.launch {
+                    repository.observeBookmarks(mediaId).collect { list ->
+                        _uiState.update { it.copy(activeBookmarks = list) }
+                    }
+                }
+            } else {
+                _uiState.update { it.copy(activeBookmarks = emptyList()) }
+            }
+        } else {
+            bookmarkObserverJob?.cancel()
+        }
+    }
+
+    fun addBookmarkAtCurrent(label: String) {
+        val active = _uiState.value.activeMedia ?: return
+        val posMs = positionFlow.value.coerceAtLeast(_uiState.value.positionMs)
+        viewModelScope.launch {
+            repository.addBookmark(active.id, posMs, label)
+            showTransientNotice("Bookmark saved at ${formatDuration(posMs)}")
+        }
+    }
+
+    fun deleteBookmark(id: Long) {
+        viewModelScope.launch {
+            repository.deleteBookmark(id)
+        }
+    }
+
+    fun shareLyricQuote(lyricLine: String, isDark: Boolean, accentArgb: Int) {
+        val active = _uiState.value.activeMedia ?: return
+        viewModelScope.launch {
+            val ok = com.example.util.LyricCardExporter.shareLyricCard(
+                context = getApplication(),
+                lyricLine = lyricLine,
+                trackTitle = active.title,
+                artist = active.artist,
+                isDark = isDark,
+                accentArgb = accentArgb
+            )
+            if (!ok) {
+                showTransientNotice("Could not create lyric card")
+            }
+        }
+    }
+
+    fun buildActivePlaylistM3u(): Pair<String, String>? {
+        val state = _uiState.value
+        val pid = state.activePlaylistId ?: return null
+        val summary = state.playlists.firstOrNull { it.playlist.id == pid } ?: return null
+        val tracks = state.filteredAudioItems
+        val safeName = summary.playlist.name.replace(Regex("[^a-zA-Z0-9._ -]"), "_").ifBlank { "playlist" }
+        return "$safeName.m3u" to com.example.util.M3uPlaylistHelper.export(summary.playlist.name, tracks)
+    }
+
+    fun exportPlaylistM3uToUri(targetUri: Uri) {
+        val payload = buildActivePlaylistM3u() ?: run {
+            showTransientNotice("Open a playlist first to export")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = runCatching {
+                getApplication<Application>().contentResolver.openOutputStream(targetUri)?.use { out ->
+                    out.write(payload.second.toByteArray(Charsets.UTF_8))
+                } != null
+            }.getOrDefault(false)
+            withContext(Dispatchers.Main) {
+                showTransientNotice(if (ok) "Exported ${payload.first}" else "Failed to export playlist")
+            }
+        }
+    }
+
+    fun importPlaylistM3uFromUri(sourceUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val content = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(sourceUri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                }
+            }.getOrNull()
+            if (content.isNullOrBlank()) {
+                withContext(Dispatchers.Main) { showTransientNotice("Could not read .m3u file") }
+                return@launch
+            }
+            val (parsedName, entries) = com.example.util.M3uPlaylistHelper.parse(content)
+            val fallbackName = sourceUri.lastPathSegment?.substringAfterLast('/')
+                ?.substringBeforeLast('.')?.ifBlank { "Imported Playlist" } ?: "Imported Playlist"
+            val playlistName = parsedName ?: fallbackName
+            val matched = com.example.util.M3uPlaylistHelper.matchEntriesToLibrary(entries, _uiState.value.allMedia)
+            if (matched.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    showTransientNotice("No matching library tracks found in .m3u")
+                }
+                return@launch
+            }
+            val pid = repository.createPlaylist(playlistName)
+            if (pid > 0L) {
+                repository.addTracksToPlaylist(pid, matched.map { it.id })
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(activePlaylistId = pid, musicBrowseMode = MusicBrowseMode.PLAYLISTS) }
+                    showTransientNotice("Imported ${matched.size} tracks to \"$playlistName\"")
+                }
+            }
+        }
     }
 
     fun adjustLyricsOffset(deltaMs: Long) {
@@ -1302,7 +1668,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun toggleAbLoopPoint() {
-        val pos = _uiState.value.positionMs
+        val pos = _positionFlow.value
         val a = _uiState.value.abLoopStartMs
         val b = _uiState.value.abLoopEndMs
         when {
@@ -1403,6 +1769,17 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun addTracksToPlaylist(playlistId: Long, items: List<MediaItemEntity>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            repository.addTracksToPlaylist(playlistId, items.map { it.id })
+            showTransientNotice(
+                if (items.size == 1) "Added 1 track to playlist"
+                else "Added ${items.size} tracks to playlist"
+            )
+        }
+    }
+
     fun removeTrackFromPlaylist(playlistId: Long, mediaId: Long) {
         viewModelScope.launch {
             repository.removeTrackFromPlaylist(playlistId, mediaId)
@@ -1460,6 +1837,127 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(editingMetadataItem = null, pendingMetadataCoverUri = null) }
             showTransientNotice("Details updated")
         }
+    }
+
+    // Studio Tools (Convert & Edit — non-destructive new copy)
+    private var studioExportJob: Job? = null
+    private var studioWaveformJob: Job? = null
+
+    fun openStudioTools(item: MediaItemEntity) {
+        studioExportJob?.cancel()
+        studioWaveformJob?.cancel()
+        _uiState.update {
+            it.copy(
+                studioToolItem = item,
+                studioWaveform = emptyList(),
+                studioExportState = StudioExportState.Idle
+            )
+        }
+        if (!item.isVideo) {
+            val ctx = getApplication<Application>()
+            studioWaveformJob = viewModelScope.launch {
+                val bars = AudioWaveformExtractor.extractWaveform(ctx, item.uri, barCount = 56)
+                if (_uiState.value.studioToolItem?.id == item.id && bars.isNotEmpty()) {
+                    _uiState.update { it.copy(studioWaveform = bars) }
+                }
+            }
+        }
+    }
+
+    fun dismissStudioTools() {
+        if (_uiState.value.studioExportState is StudioExportState.Running) return
+        studioWaveformJob?.cancel()
+        _uiState.update {
+            it.copy(
+                studioToolItem = null,
+                studioWaveform = emptyList(),
+                studioExportState = StudioExportState.Idle
+            )
+        }
+    }
+
+    fun cancelStudioExport() {
+        studioExportJob?.cancel()
+        studioExportJob = null
+        _uiState.update { it.copy(studioExportState = StudioExportState.Idle) }
+        showTransientNotice("Export cancelled")
+    }
+
+    fun startStudioExport(config: MediaStudioConfig) {
+        val target = _uiState.value.studioToolItem ?: return
+        if (_uiState.value.studioExportState is StudioExportState.Running) return
+        studioExportJob?.cancel()
+        val ctx = getApplication<Application>()
+        _uiState.update {
+            it.copy(studioExportState = StudioExportState.Running(0.02f, "Preparing export…"))
+        }
+        studioExportJob = viewModelScope.launch {
+            try {
+                val result = MediaStudioEngine.exportMedia(
+                    context = ctx,
+                    source = target,
+                    config = config,
+                    onProgress = { progress, label ->
+                        _uiState.update {
+                            if (it.studioExportState is StudioExportState.Running) {
+                                it.copy(studioExportState = StudioExportState.Running(progress, label))
+                            } else {
+                                it
+                            }
+                        }
+                    }
+                )
+                _uiState.update {
+                    it.copy(
+                        studioExportState = StudioExportState.Success(
+                            displayName = result.displayName,
+                            uri = result.uri,
+                            isVideo = result.isVideo,
+                            sizeBytes = result.sizeBytes
+                        )
+                    )
+                }
+                showTransientNotice("Saved ${result.displayName}")
+                scanDeviceMedia(scanAudio = !result.isVideo || _uiState.value.hasAudioPermission, scanVideo = result.isVideo || _uiState.value.hasVideoPermission)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                _uiState.update { it.copy(studioExportState = StudioExportState.Idle) }
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        studioExportState = StudioExportState.Error(
+                            t.message?.takeIf { m -> m.isNotBlank() }
+                                ?: "Couldn't export this file with the selected settings."
+                        )
+                    )
+                }
+            } finally {
+                studioExportJob = null
+            }
+        }
+    }
+
+    fun playStudioExportedCopy(success: StudioExportState.Success) {
+        val source = _uiState.value.studioToolItem
+        val found = _uiState.value.allMedia.firstOrNull { it.uri == success.uri }
+        val playable = found ?: MediaItemEntity(
+            id = -(System.currentTimeMillis() and 0x7FFFFFFFL),
+            uri = success.uri,
+            mediaType = if (success.isVideo) com.example.data.MediaType.VIDEO.name else com.example.data.MediaType.AUDIO.name,
+            title = success.displayName.substringBeforeLast('.').replace('_', ' '),
+            artist = source?.artist ?: if (success.isVideo) "Hydrogen" else "Exported Audio",
+            album = "Hydrogen Studio",
+            durationMs = source?.durationMs ?: 0L,
+            folderName = "Hydrogen"
+        )
+        studioWaveformJob?.cancel()
+        _uiState.update {
+            it.copy(
+                studioToolItem = null,
+                studioWaveform = emptyList(),
+                studioExportState = StudioExportState.Idle
+            )
+        }
+        playMedia(playable)
     }
 
     // Lyrics
@@ -1594,11 +2092,19 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun removeFromLibrary(item: MediaItemEntity) {
+        removeTracksFromLibrary(listOf(item))
+    }
+
+    fun removeTracksFromLibrary(items: List<MediaItemEntity>) {
+        if (items.isEmpty()) return
         viewModelScope.launch {
-            val wasActive = _uiState.value.activeMedia?.id == item.id
+            val ids = items.map { it.id }.toSet()
+            val wasActive = _uiState.value.activeMedia?.id in ids
             if (wasActive) {
                 _controller?.stop()
                 _controller?.clearMediaItems()
+                _positionFlow.value = 0L
+                _bassEnergyFlow.value = 0f
                 _uiState.update {
                     it.copy(
                         activeMedia = null,
@@ -1611,8 +2117,11 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                 }
                 pushWidgetUpdate()
             }
-            repository.removeFromLibrary(item)
+            repository.removeTracksFromLibrary(items)
             dismissError()
+            if (items.size > 1) {
+                showTransientNotice("Removed ${items.size} tracks from library")
+            }
         }
     }
 
@@ -1755,6 +2264,8 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         if (active?.isVideo == true) {
             _controller?.pause()
             persistCurrentPosition()
+            _positionFlow.value = 0L
+            _bassEnergyFlow.value = 0f
             _uiState.update {
                 it.copy(
                     isVideoFullscreen = false,
@@ -1772,9 +2283,43 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
 
     private fun persistCurrentPosition() {
         val active = _uiState.value.activeMedia ?: return
-        val pos = _controller?.currentPosition?.coerceAtLeast(0L) ?: _uiState.value.positionMs
+        val pos = _controller?.currentPosition?.coerceAtLeast(0L) ?: _positionFlow.value
         viewModelScope.launch { repository.savePosition(active.id, pos) }
     }
+
+    private val artworkBytesCache = LruCache<String, ByteArray>(8)
+
+    private fun loadArtworkBytesForNotification(path: String): ByteArray? = runCatching {
+        artworkBytesCache.get(path)?.let { return it }
+        val file = when {
+            path.startsWith("file://") -> File(Uri.parse(path).path ?: return null)
+            path.startsWith("content://") -> return null
+            else -> File(path)
+        }
+        if (!file.exists() || !file.isFile) return null
+        val bytes = if (file.length() in 1L..200_000L) {
+            file.readBytes()
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > 512 || bounds.outHeight / sample > 512) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+            val out = ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            bmp.recycle()
+            out.toByteArray()
+        }
+        if (bytes.isNotEmpty() && bytes.size <= 350_000) {
+            artworkBytesCache.put(path, bytes)
+            bytes
+        } else {
+            null
+        }
+    }.getOrNull()
 
     private fun MediaItemEntity.toMedia3Item(
         subtitles: List<MediaItem.SubtitleConfiguration> = emptyList()
@@ -1791,6 +2336,9 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                         Uri.fromFile(File(path))
                     }
                     setArtworkUri(artUri)
+                    loadArtworkBytesForNotification(path)?.let { bytes ->
+                        setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    }
                 }
             }
             .build()
@@ -1809,10 +2357,18 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         observerJob?.cancel()
         thumbnailWarmJob?.cancel()
         crossfadeJob?.cancel()
+        studioExportJob?.cancel()
+        studioWaveformJob?.cancel()
         persistCurrentPosition()
         _controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()
+    }
+
+    companion object {
+        const val SHORTCUT_RESUME = "com.example.action.SHORTCUT_RESUME"
+        const val SHORTCUT_FAVORITES = "com.example.action.SHORTCUT_FAVORITES"
+        const val SHORTCUT_VIDEOS = "com.example.action.SHORTCUT_VIDEOS"
     }
 }
 

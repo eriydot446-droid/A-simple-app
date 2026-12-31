@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -16,6 +17,7 @@ class MediaRepository(
     private val mediaDao = database.mediaDao()
     private val settingsDao = database.settingsDao()
     private val playlistDao = database.playlistDao()
+    private val bookmarkDao = database.bookmarkDao()
 
     val allMedia: Flow<List<MediaItemEntity>> = mediaDao.observeAll()
 
@@ -134,7 +136,7 @@ class MediaRepository(
         val currentSettings = settingsDao.getSettings()
         var clearLastId = false
         for (existing in existingByUri.values) {
-            if (existing.uri !in seenUris) {
+            if (existing.uri !in seenUris && !existing.isManualImport) {
                 mediaDao.deleteById(existing.id)
                 existing.artworkPath?.let { path ->
                     if (!path.startsWith("content://")) {
@@ -150,6 +152,72 @@ class MediaRepository(
             settingsDao.upsert(currentSettings.copy(lastMediaId = null))
         }
     }
+
+    data class ImportAudioResult(
+        val imported: Int,
+        val skippedDuplicates: Int,
+        val failed: Int
+    )
+
+    suspend fun importAudioUris(uris: List<Uri>): ImportAudioResult = withContext(Dispatchers.IO) {
+        var imported = 0
+        var skipped = 0
+        var failed = 0
+        val resolver = context.contentResolver
+        for (uri in uris) {
+            runCatching {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val uriString = uri.toString()
+            if (mediaDao.getByUri(uriString) != null) {
+                skipped++
+                continue
+            }
+            val extracted = runCatching {
+                MetadataExtractor.extract(context, uri, MediaType.AUDIO)
+            }.getOrNull()
+            if (extracted == null || extracted.type != MediaType.AUDIO) {
+                failed++
+                continue
+            }
+            val entity = extracted.copy(
+                folderName = extracted.folderName.ifBlank { "Imported" },
+                isManualImport = true
+            )
+            val insertedId = mediaDao.insert(entity)
+            if (insertedId > 0L) imported++ else skipped++
+        }
+        ImportAudioResult(imported = imported, skippedDuplicates = skipped, failed = failed)
+    }
+
+    suspend fun resolveOrImportExternalUri(uri: Uri, mimeType: String?): MediaItemEntity? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val uriString = uri.toString()
+            mediaDao.getByUri(uriString)?.let { return@withContext it }
+            val resolvedMime = mimeType ?: runCatching { context.contentResolver.getType(uri) }.getOrNull()
+            val guessedType = if (resolvedMime?.startsWith("video/") == true) MediaType.VIDEO else MediaType.AUDIO
+            val extracted = runCatching {
+                MetadataExtractor.extract(context, uri, guessedType)
+            }.getOrNull() ?: MediaItemEntity(
+                uri = uriString,
+                mediaType = guessedType.name,
+                title = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Opened Media",
+                artist = if (guessedType == MediaType.VIDEO) "External Video" else "External Audio",
+                album = "Opened With Hydrogen",
+                durationMs = 0L,
+                folderName = "Opened",
+                isManualImport = true
+            )
+            val entity = extracted.copy(
+                folderName = extracted.folderName.ifBlank { "Opened" },
+                isManualImport = true
+            )
+            val insertedId = mediaDao.insert(entity)
+            if (insertedId > 0L) entity.copy(id = insertedId) else mediaDao.getByUri(uriString)
+        }
 
     suspend fun toggleFavorite(item: MediaItemEntity) = withContext(Dispatchers.IO) {
         mediaDao.updateFavorite(item.id, !item.isFavorite)
@@ -251,5 +319,53 @@ class MediaRepository(
 
     suspend fun removeTrackFromPlaylist(playlistId: Long, mediaId: Long) = withContext(Dispatchers.IO) {
         playlistDao.removeTrack(playlistId, mediaId)
+    }
+
+    suspend fun addTracksToPlaylist(playlistId: Long, mediaIds: List<Long>) = withContext(Dispatchers.IO) {
+        var pos = playlistDao.nextPosition(playlistId)
+        for (mediaId in mediaIds.distinct()) {
+            playlistDao.addTrack(
+                PlaylistTrackCrossRef(playlistId = playlistId, mediaId = mediaId, position = pos++)
+            )
+        }
+    }
+
+    suspend fun removeTracksFromLibrary(items: List<MediaItemEntity>) = withContext(Dispatchers.IO) {
+        val current = settingsDao.getSettings()
+        var clearLastId = false
+        for (item in items) {
+            mediaDao.deleteById(item.id)
+            item.artworkPath?.let { path ->
+                if (!path.startsWith("content://")) {
+                    runCatching { File(path).delete() }
+                }
+            }
+            if (current?.lastMediaId == item.id) {
+                clearLastId = true
+            }
+        }
+        if (clearLastId && current != null) {
+            settingsDao.upsert(current.copy(lastMediaId = null))
+        }
+    }
+
+    // Timestamp bookmarks for videos, podcasts, and long mixes
+    fun observeBookmarks(mediaId: Long): Flow<List<MediaBookmarkEntity>> =
+        bookmarkDao.observeForMedia(mediaId)
+
+    suspend fun addBookmark(mediaId: Long, positionMs: Long, label: String): Long =
+        withContext(Dispatchers.IO) {
+            val clean = label.trim().ifBlank { "Bookmark" }
+            bookmarkDao.insert(
+                MediaBookmarkEntity(
+                    mediaId = mediaId,
+                    positionMs = positionMs.coerceAtLeast(0L),
+                    label = clean
+                )
+            )
+        }
+
+    suspend fun deleteBookmark(id: Long) = withContext(Dispatchers.IO) {
+        bookmarkDao.deleteById(id)
     }
 }

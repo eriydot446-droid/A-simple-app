@@ -125,12 +125,41 @@ enum class HomeSortMode(val label: String) {
     TITLE("A–Z")
 }
 
+enum class LibrarySortMode(val label: String) {
+    RECENTLY_ADDED("Newest"),
+    TITLE("A–Z"),
+    ARTIST("Artist"),
+    DURATION("Length"),
+    MOST_PLAYED("Most Played")
+}
+
+enum class VisualizerColorMode(val label: String) {
+    VIOLET("Purple"),
+    GOLD("Gold"),
+    ROSE("Rose"),
+    OCEAN("Ocean"),
+    THEME("Theme")
+}
+
 enum class EqPreset(val label: String) {
     FLAT("Flat"),
     WARM("Warm"),
     ACOUSTIC("Acoustic"),
     DEEP_BASS("Deep Bass"),
     VOCAL("Vocal")
+}
+
+enum class RoomReverbPreset(val code: Int, val label: String) {
+    NONE(0, "Off"),
+    SMALL_ROOM(1, "Small Room"),
+    MEDIUM_ROOM(2, "Room"),
+    LARGE_HALL(3, "Hall"),
+    PLATE(4, "Studio");
+
+    companion object {
+        fun fromCode(code: Int): RoomReverbPreset =
+            entries.firstOrNull { it.code == code } ?: NONE
+    }
 }
 
 enum class SleepTimerOption(val label: String, val minutes: Int) {
@@ -178,7 +207,8 @@ data class MediaItemEntity(
     @ColumnInfo(defaultValue = "") val folderName: String = "",
     @ColumnInfo(defaultValue = "") val relativePath: String = "",
     @ColumnInfo(defaultValue = "0") val playCount: Int = 0,
-    @ColumnInfo(defaultValue = "0") val hasCustomMetadata: Boolean = false
+    @ColumnInfo(defaultValue = "0") val hasCustomMetadata: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val isManualImport: Boolean = false
 ) {
     val type: MediaType
         get() = if (mediaType == MediaType.VIDEO.name) MediaType.VIDEO else MediaType.AUDIO
@@ -223,8 +253,19 @@ data class PlayerSettingsEntity(
     @ColumnInfo(defaultValue = "MEDIUM") val subtitleSize: String = SubtitleSizeOption.MEDIUM.name,
     @ColumnInfo(defaultValue = "0.45") val subtitleBgOpacity: Float = 0.45f,
     @ColumnInfo(defaultValue = "0") val subtitleOffsetMs: Long = 0L,
-    @ColumnInfo(defaultValue = "20") val sleepFadeOutSec: Int = 20
+    @ColumnInfo(defaultValue = "20") val sleepFadeOutSec: Int = 20,
+    @ColumnInfo(defaultValue = "VIOLET") val visualizerColorMode: String = VisualizerColorMode.VIOLET.name,
+    @ColumnInfo(defaultValue = "RECENTLY_ADDED") val musicSortMode: String = LibrarySortMode.RECENTLY_ADDED.name,
+    @ColumnInfo(defaultValue = "RECENTLY_ADDED") val videoSortMode: String = LibrarySortMode.RECENTLY_ADDED.name,
+    @ColumnInfo(defaultValue = "1") val autoResumeOnHeadset: Boolean = true,
+    @ColumnInfo(defaultValue = "1") val hapticsEnabled: Boolean = true,
+    @ColumnInfo(defaultValue = "1") val albumArtHaloEnabled: Boolean = true,
+    @ColumnInfo(defaultValue = "0.0") val audioBalance: Float = 0f,
+    @ColumnInfo(defaultValue = "0") val reverbPreset: Int = 0
 ) {
+    val reverbPresetEnum: RoomReverbPreset
+        get() = RoomReverbPreset.fromCode(reverbPreset)
+
     val repeatState: RepeatModeState
         get() = runCatching { RepeatModeState.valueOf(repeatMode) }.getOrDefault(RepeatModeState.OFF)
 
@@ -239,6 +280,15 @@ data class PlayerSettingsEntity(
 
     val sortMode: HomeSortMode
         get() = runCatching { HomeSortMode.valueOf(homeSortMode) }.getOrDefault(HomeSortMode.RECENTLY_PLAYED)
+
+    val visualizerColor: VisualizerColorMode
+        get() = runCatching { VisualizerColorMode.valueOf(visualizerColorMode) }.getOrDefault(VisualizerColorMode.VIOLET)
+
+    val musicSort: LibrarySortMode
+        get() = runCatching { LibrarySortMode.valueOf(musicSortMode) }.getOrDefault(LibrarySortMode.RECENTLY_ADDED)
+
+    val videoSort: LibrarySortMode
+        get() = runCatching { LibrarySortMode.valueOf(videoSortMode) }.getOrDefault(LibrarySortMode.RECENTLY_ADDED)
 
     val iconStyle: AppIconStyle
         get() = runCatching { AppIconStyle.valueOf(appIconStyle) }.getOrDefault(AppIconStyle.OBSIDIAN_GOLD)
@@ -297,4 +347,24 @@ data class PlaylistSummary(
     val playlist: PlaylistEntity,
     val trackCount: Int,
     val coverArtworkPath: String?
+)
+
+@Entity(
+    tableName = "media_bookmarks",
+    foreignKeys = [
+        ForeignKey(
+            entity = MediaItemEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["mediaId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("mediaId")]
+)
+data class MediaBookmarkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val mediaId: Long,
+    val positionMs: Long,
+    val label: String,
+    val createdAt: Long = System.currentTimeMillis()
 )

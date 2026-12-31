@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,15 +41,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -57,6 +63,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.unit.dp
 import com.example.data.HydrogenTab
 import com.example.data.MediaItemEntity
@@ -193,14 +201,16 @@ fun MagneticDock(
                             label = "dock_item_color"
                         )
 
+                        val itemInteraction = remember { MutableInteractionSource() }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .pressSpring(itemInteraction, pressedScale = 0.92f)
                                 .clip(RoundedCornerShape(50))
                                 .testTag(entry.testTag)
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = itemInteraction,
                                     indication = null,
                                     role = Role.Tab
                                 ) {
@@ -212,7 +222,10 @@ fun MagneticDock(
                             contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = Modifier.scale(itemScale),
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = itemScale
+                                    scaleY = itemScale
+                                },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -293,13 +306,19 @@ fun MagneticNavRail(
                             },
                             label = "rail_tint"
                         )
+                        val railInteraction = remember { MutableInteractionSource() }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(itemHeight)
+                                .pressSpring(railInteraction, pressedScale = 0.92f)
                                 .clip(RoundedCornerShape(22.dp))
                                 .testTag("${entry.testTag}_rail")
-                                .clickable(role = Role.Tab) {
+                                .clickable(
+                                    interactionSource = railInteraction,
+                                    indication = null,
+                                    role = Role.Tab
+                                ) {
                                     if (!isSelected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSelectTab(entry.tab)
                                 },
@@ -336,21 +355,103 @@ fun MiniPlayerGlassCapsule(
     onOpen: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
-    modifier: Modifier = Modifier
+    onPrevious: () -> Unit = {},
+    onDismiss: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    positionFlow: StateFlow<Long>? = null,
+    durationMs: Long = 0L,
+    bassEnergyFlow: StateFlow<Float>? = null
 ) {
     val palette = LocalHydrogenPalette.current
-    val artScale by animateFloatAsState(
-        targetValue = if (isPlaying) 1f + bassEnergy * 0.08f else 0.96f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 320f),
-        label = "mini_art_pulse"
-    )
+    val haptic = LocalHapticFeedback.current
+    val reducedMotion = rememberReducedMotion()
+    val scope = rememberCoroutineScope()
+
+    val swipeX = remember { Animatable(0f) }
+    val swipeY = remember { Animatable(0f) }
+    val nextNudgeX = remember { Animatable(0f) }
+    var playPulseTick by remember { mutableIntStateOf(0) }
+
+    val cardInteraction = remember { MutableInteractionSource() }
+    val playInteraction = remember { MutableInteractionSource() }
+    val nextInteraction = remember { MutableInteractionSource() }
+
+    val playBgBrush = remember(palette.highlight, palette.primary) {
+        Brush.linearGradient(listOf(palette.highlight, palette.primary))
+    }
+
     GlassCapsule(
         modifier = modifier
             .widthIn(max = 460.dp)
             .fillMaxWidth()
             .padding(horizontal = 24.dp)
+            .graphicsLayer {
+                translationX = swipeX.value
+                translationY = swipeY.value
+                alpha = (1f - (abs(swipeX.value) / 360f) * 0.25f - (swipeY.value / 190f) * 0.35f)
+                    .coerceIn(0.55f, 1f)
+            }
+            .pointerInput(media.id) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        val delta = swipeX.value
+                        if (delta < -96f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onNext()
+                        } else if (delta > 96f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPrevious()
+                        }
+                        scope.launch {
+                            swipeX.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f)
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { swipeX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 380f)) }
+                    },
+                    onHorizontalDrag = { _, dragAmount ->
+                        scope.launch {
+                            swipeX.snapTo((swipeX.value + dragAmount).coerceIn(-160f, 160f))
+                        }
+                    }
+                )
+            }
+            .pointerInput(media.id, onDismiss) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        if (swipeY.value > 84f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDismiss()
+                        }
+                        scope.launch {
+                            swipeY.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(dampingRatio = 0.76f, stiffness = 380f)
+                            )
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { swipeY.animateTo(0f, spring(dampingRatio = 0.76f, stiffness = 380f)) }
+                    },
+                    onVerticalDrag = { _, dragAmount ->
+                        if (dragAmount > 0f || swipeY.value > 0f) {
+                            scope.launch {
+                                swipeY.snapTo((swipeY.value + dragAmount).coerceIn(0f, 140f))
+                            }
+                        }
+                    }
+                )
+            }
+            .pressSpring(cardInteraction, pressedScale = 0.985f)
             .testTag("mini_player_capsule")
-            .clickable(onClick = onOpen),
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = null,
+                onClick = onOpen
+            ),
         shape = RoundedCornerShape(28.dp),
         elevation = 10.dp
     ) {
@@ -361,13 +462,12 @@ fun MiniPlayerGlassCapsule(
                     .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MediaArtwork(
+                MiniBassArtwork(
                     artworkPath = media.artworkPath,
-                    contentDescription = media.title,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .scale(artScale)
+                    title = media.title,
+                    isPlaying = isPlaying,
+                    fallbackEnergy = bassEnergy,
+                    energyFlow = bassEnergyFlow
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -386,35 +486,70 @@ fun MiniPlayerGlassCapsule(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(
-                    onClick = onTogglePlay,
-                    modifier = Modifier.testTag("mini_play_pause_button")
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
+                    PlayPulseRingOverlay(
+                        trigger = playPulseTick,
+                        color = palette.highlight,
+                        size = 46.dp
+                    )
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            playPulseTick++
+                            onTogglePlay()
+                        },
+                        interactionSource = playInteraction,
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(listOf(palette.highlight, palette.primary))
-                            ),
-                        contentAlignment = Alignment.Center
+                            .pressSpring(playInteraction, pressedScale = 0.88f)
+                            .testTag("mini_play_pause_button")
                     ) {
-                        PlayPauseMorphIcon(
-                            isPlaying = isPlaying,
-                            tint = if (palette.isDark) palette.background else AlabasterCard,
-                            size = 20.dp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(playBgBrush)
+                                .goldSheenSweep(trigger = playPulseTick, enabled = !reducedMotion),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PlayPauseMorphIcon(
+                                isPlaying = isPlaying,
+                                tint = if (palette.isDark) palette.background else AlabasterCard,
+                                size = 20.dp
+                            )
+                        }
                     }
                 }
                 IconButton(
-                    onClick = onNext,
-                    modifier = Modifier.testTag("mini_next_button")
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (!reducedMotion) {
+                            scope.launch {
+                                nextNudgeX.snapTo(6f)
+                                nextNudgeX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f)
+                                )
+                            }
+                        }
+                        onNext()
+                    },
+                    interactionSource = nextInteraction,
+                    modifier = Modifier
+                        .pressSpring(nextInteraction, pressedScale = 0.88f)
+                        .testTag("mini_next_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "Next",
                         tint = palette.ink,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer {
+                                translationX = nextNudgeX.value.dp.toPx()
+                            }
                     )
                 }
             }
@@ -422,10 +557,37 @@ fun MiniPlayerGlassCapsule(
                 progress = progress,
                 isPlaying = isPlaying,
                 bassEnergy = bassEnergy,
+                positionFlow = positionFlow,
+                durationMs = durationMs,
+                bassEnergyFlow = bassEnergyFlow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 2.dp)
             )
         }
     }
+}
+
+@Composable
+private fun MiniBassArtwork(
+    artworkPath: String?,
+    title: String,
+    isPlaying: Boolean,
+    fallbackEnergy: Float,
+    energyFlow: StateFlow<Float>?
+) {
+    val liveBassState = energyFlow?.collectAsStateWithLifecycle()
+    MediaArtwork(
+        artworkPath = artworkPath,
+        contentDescription = title,
+        shape = CircleShape,
+        modifier = Modifier
+            .size(44.dp)
+            .graphicsLayer {
+                val energy = if (isPlaying) (liveBassState?.value ?: fallbackEnergy) else 0f
+                val s = if (isPlaying) 1f + energy * 0.08f else 0.96f
+                scaleX = s
+                scaleY = s
+            }
+    )
 }

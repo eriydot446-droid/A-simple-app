@@ -2,27 +2,41 @@ package com.example.ui.components
 
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -31,11 +45,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -45,6 +64,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.AlabasterCard
 import com.example.ui.theme.LocalHydrogenPalette
 import com.example.ui.theme.VideoGlassBorder
 import com.example.ui.theme.VideoGlassFill
@@ -67,6 +87,178 @@ fun rememberReducedMotion(): Boolean {
             )
             scale == 0f
         }.getOrDefault(false)
+    }
+}
+
+/**
+ * GPU-only press-and-release spring scale modifier for tactile button/card feedback.
+ * Never triggers layout passes while animating and automatically honors reduced motion.
+ */
+fun Modifier.pressSpring(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.96f,
+    stiffness: Float = 520f,
+    dampingRatio: Float = 0.68f
+): Modifier = composed {
+    val reducedMotion = rememberReducedMotion()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reducedMotion) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = dampingRatio, stiffness = stiffness),
+        label = "press_spring_scale"
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * Soft champagne-gold highlight glint that sweeps diagonally across a button when triggered.
+ * Draws only while sweeping so resting frames incur zero GPU cost.
+ */
+@Composable
+fun Modifier.goldSheenSweep(
+    trigger: Int,
+    enabled: Boolean = true,
+    sheenColor: Color = Color.White.copy(alpha = 0.42f)
+): Modifier {
+    val reducedMotion = rememberReducedMotion()
+    val progress = remember { Animatable(1f) }
+    LaunchedEffect(trigger) {
+        if (enabled && !reducedMotion && trigger > 0) {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+    return this.drawWithContent {
+        drawContent()
+        val p = progress.value
+        if (enabled && !reducedMotion && p in 0.001f..0.999f && size.width > 2f && size.height > 2f) {
+            val bandW = size.width * 0.42f
+            val x = -bandW + (size.width + bandW * 2f) * p
+            val brush = Brush.linearGradient(
+                colors = listOf(Color.Transparent, sheenColor, Color.Transparent),
+                start = Offset(x, 0f),
+                end = Offset(x + bandW, size.height)
+            )
+            drawRect(brush = brush)
+        }
+    }
+}
+
+/**
+ * Faint expanding ring pulse emitted right when Play/Pause or a primary circle action is tapped.
+ */
+@Composable
+fun PlayPulseRingOverlay(
+    trigger: Int,
+    color: Color,
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotion()
+    val progress = remember { Animatable(1f) }
+    LaunchedEffect(trigger) {
+        if (!reducedMotion && trigger > 0) {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+    val p = progress.value
+    if (!reducedMotion && p in 0.001f..0.999f) {
+        Canvas(modifier = modifier.size(size)) {
+            val r = (this.size.minDimension * 0.32f) + (this.size.minDimension * 0.22f * p)
+            drawCircle(
+                color = color.copy(alpha = (1f - p) * 0.58f),
+                radius = r,
+                style = Stroke(width = (2.4.dp.toPx() * (1f - p * 0.65f)).coerceAtLeast(0.8f))
+            )
+        }
+    }
+}
+
+/**
+ * Springy checkmark badge that pops in cleanly when an accent swatch, icon card, or item is selected.
+ */
+@Composable
+fun SpringCheckBadge(
+    visible: Boolean,
+    containerColor: Color,
+    tint: Color = AlabasterCard,
+    badgeSize: Dp = 20.dp,
+    iconSize: Dp = 13.dp,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotion()
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (reducedMotion) {
+            fadeIn(tween(0))
+        } else {
+            scaleIn(
+                initialScale = 0.3f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = 480f
+                )
+            ) + fadeIn(tween(120))
+        },
+        exit = if (reducedMotion) {
+            fadeOut(tween(0))
+        } else {
+            scaleOut(targetScale = 0.4f, animationSpec = tween(120)) + fadeOut(tween(100))
+        },
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier
+                .size(badgeSize)
+                .clip(CircleShape)
+                .background(containerColor),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Selected",
+                tint = tint,
+                modifier = Modifier.size(iconSize)
+            )
+        }
+    }
+}
+
+/**
+ * Compact value label (such as playback speed `1.25x` or `+10s`) that pops softly on change.
+ */
+@Composable
+fun AnimatedValueLabel(
+    text: String,
+    content: @Composable (String) -> Unit
+) {
+    val reducedMotion = rememberReducedMotion()
+    AnimatedContent(
+        targetState = text,
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+            } else {
+                (slideInVertically(tween(180)) { h -> h / 2 } + fadeIn(tween(150)) + scaleIn(
+                    initialScale = 0.85f,
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f)
+                )) togetherWith
+                    (slideOutVertically(tween(140)) { h -> -h / 2 } + fadeOut(tween(110)))
+            }
+        },
+        label = "animated_value_label"
+    ) { value ->
+        content(value)
     }
 }
 
@@ -134,7 +326,7 @@ fun FavoriteBurstCapsule(
     }
 
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else 1f,
+        targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
         label = "fav_press"
     )
@@ -170,7 +362,11 @@ fun FavoriteBurstCapsule(
             },
             modifier = Modifier
                 .size(48.dp)
-                .scale(pressScale * popScale.value)
+                .graphicsLayer {
+                    val s = pressScale * popScale.value
+                    scaleX = s
+                    scaleY = s
+                }
                 .let { if (testTag != null) it.testTag(testTag) else it },
             shape = CircleShape,
             color = bgColor,
@@ -223,5 +419,89 @@ fun StaggeredEntrance(
             }
     ) {
         content()
+    }
+}
+
+/**
+ * Compact 3-bar GPU-accelerated equalizer indicator shown on the currently active track.
+ * Rests calmly when paused or when reduced motion is enabled.
+ */
+@Composable
+fun NowPlayingBars(
+    isPlaying: Boolean,
+    color: Color,
+    barWidth: Dp = 2.8.dp,
+    maxBarHeight: Dp = 14.dp,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotion()
+    val animate = isPlaying && !reducedMotion
+
+    val infiniteTransition = if (animate) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "now_playing_bars")
+    } else {
+        null
+    }
+
+    val bar1 by if (infiniteTransition != null) {
+        infiniteTransition.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 0.95f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = tween(durationMillis = 420, easing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "bar1"
+        )
+    } else {
+        remember(isPlaying) { mutableFloatStateOf(if (isPlaying) 0.55f else 0.30f) }
+    }
+
+    val bar2 by if (infiniteTransition != null) {
+        infiniteTransition.animateFloat(
+            initialValue = 0.92f,
+            targetValue = 0.24f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = tween(durationMillis = 560, easing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "bar2"
+        )
+    } else {
+        remember(isPlaying) { mutableFloatStateOf(if (isPlaying) 0.85f else 0.45f) }
+    }
+
+    val bar3 by if (infiniteTransition != null) {
+        infiniteTransition.animateFloat(
+            initialValue = 0.36f,
+            targetValue = 0.84f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = tween(durationMillis = 480, easing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "bar3"
+        )
+    } else {
+        remember(isPlaying) { mutableFloatStateOf(if (isPlaying) 0.65f else 0.28f) }
+    }
+
+    Row(
+        modifier = modifier.height(maxBarHeight),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        listOf(bar1, bar2, bar3).forEach { fraction ->
+            Box(
+                modifier = Modifier
+                    .width(barWidth)
+                    .height(maxBarHeight)
+                    .graphicsLayer {
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+                        scaleY = fraction.coerceIn(0.2f, 1f)
+                    }
+                    .clip(RoundedCornerShape(50))
+                    .background(color)
+            )
+        }
     }
 }

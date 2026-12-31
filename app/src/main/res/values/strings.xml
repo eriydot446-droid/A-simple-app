@@ -31,6 +31,20 @@
     <string name="dismiss">Dismiss</string>
     <string name="scan_again">Scan Again</string>
     <string name="widget_subtitle_default">Tap to open player</string>
+    <string name="widget_prev">Previous</string>
     <string name="widget_play_pause">Play or Pause</string>
     <string name="widget_next">Next</string>
+    <string name="import_audio">Import Audio</string>
+    <string name="import_audio_hint">Pick audio files from your device to add them to your music library.</string>
+    <string name="studio_eq">Studio EQ</string>
+    <string name="studio_tools">Studio Tools</string>
+    <string name="select_tracks">Select tracks</string>
+    <string name="visualizer_color">Visualizer Color</string>
+    <string name="auto_resume_headset">Auto-resume on headset</string>
+    <string name="shortcut_resume_short">Resume</string>
+    <string name="shortcut_resume_long">Resume last played</string>
+    <string name="shortcut_favorites_short">Favorites</string>
+    <string name="shortcut_favorites_long">Open favorite tracks</string>
+    <string name="shortcut_videos_short">Videos</string>
+    <string name="shortcut_videos_long">Open video library</string>
 </resources>

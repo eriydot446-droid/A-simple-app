@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -54,8 +55,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FastForward
@@ -66,6 +69,7 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -79,6 +83,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -99,10 +105,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,7 +141,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.flow.StateFlow
 import com.example.R
+import com.example.data.LibrarySortMode
 import com.example.data.MediaItemEntity
 import com.example.data.MediaTrackInfo
 import com.example.data.OrientationLockMode
@@ -137,15 +151,19 @@ import com.example.data.SubtitleSizeOption
 import com.example.data.VideoAspectMode
 import com.example.data.VideoBrowseMode
 import com.example.ui.HydrogenUiState
+import com.example.ui.components.AnimatedValueLabel
 import com.example.ui.components.GlassCapsule
 import com.example.ui.components.GlassCapsuleButton
 import com.example.ui.components.GlassIconCapsule
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.PlayPauseMorphIcon
+import com.example.ui.components.PlayPulseRingOverlay
 import com.example.ui.components.StaggeredEntrance
 import com.example.ui.components.SubtleTagChip
 import com.example.ui.components.WaveProgressBar
-import com.example.ui.components.bassReactiveEdgeLighting
+import com.example.ui.components.goldSheenSweep
+import com.example.ui.components.pressSpring
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.formatDuration
 import com.example.ui.theme.AlabasterCard
 import com.example.ui.theme.CinemaEspresso
@@ -195,7 +213,12 @@ fun VideoScreen(
     onResetSubtitleOffset: () -> Unit = {},
     onSetLoudnessGain: (Int) -> Unit = {},
     onEditMetadata: (MediaItemEntity) -> Unit = {},
+    onOpenStudioTools: (MediaItemEntity) -> Unit = {},
+    onVideoSortChange: (LibrarySortMode) -> Unit = {},
+    onShowBookmarksSheet: (Boolean) -> Unit = {},
     contentBottomPadding: Dp,
+    positionFlow: StateFlow<Long>? = null,
+    bassEnergyFlow: StateFlow<Float>? = null,
     modifier: Modifier = Modifier
 ) {
     val activeVideo = state.activeMedia?.takeIf { it.isVideo }
@@ -204,6 +227,8 @@ fun VideoScreen(
             video = activeVideo,
             state = state,
             player = player,
+            positionFlow = positionFlow,
+            bassEnergyFlow = bassEnergyFlow,
             onBack = onCloseVideo,
             onTogglePlayPause = onTogglePlayPause,
             onSeek = onSeek,
@@ -229,6 +254,7 @@ fun VideoScreen(
             onAdjustSubtitleOffset = onAdjustSubtitleOffset,
             onResetSubtitleOffset = onResetSubtitleOffset,
             onSetLoudnessGain = onSetLoudnessGain,
+            onShowBookmarksSheet = onShowBookmarksSheet,
             modifier = modifier
         )
     } else {
@@ -239,10 +265,12 @@ fun VideoScreen(
             onPlayVideo = { item -> onPlayVideo(item, state.filteredVideoItems) },
             onToggleFavorite = onToggleFavorite,
             onEditMetadata = onEditMetadata,
+            onOpenStudioTools = onOpenStudioTools,
             onRemoveItem = onRemoveItem,
             onSearchChange = onSearchChange,
             onBrowseModeChange = onBrowseModeChange,
             onSelectFolder = onSelectFolder,
+            onVideoSortChange = onVideoSortChange,
             contentBottomPadding = contentBottomPadding,
             modifier = modifier
         )
@@ -257,10 +285,12 @@ private fun VideoLibraryView(
     onPlayVideo: (MediaItemEntity) -> Unit,
     onToggleFavorite: (MediaItemEntity) -> Unit,
     onEditMetadata: (MediaItemEntity) -> Unit,
+    onOpenStudioTools: (MediaItemEntity) -> Unit,
     onRemoveItem: (MediaItemEntity) -> Unit,
     onSearchChange: (String) -> Unit,
     onBrowseModeChange: (VideoBrowseMode) -> Unit,
     onSelectFolder: (String?) -> Unit,
+    onVideoSortChange: (LibrarySortMode) -> Unit,
     contentBottomPadding: Dp,
     modifier: Modifier = Modifier
 ) {
@@ -418,25 +448,37 @@ private fun VideoLibraryView(
                 }
 
                 item(key = "video_filters") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SubtleTagChip(
-                            label = stringResource(R.string.filter_all),
-                            selected = state.videoBrowseMode == VideoBrowseMode.ALL,
-                            onClick = { onBrowseModeChange(VideoBrowseMode.ALL) },
-                            testTag = "video_filter_all"
-                        )
-                        SubtleTagChip(
-                            label = stringResource(R.string.filter_favorites),
-                            selected = state.videoBrowseMode == VideoBrowseMode.FAVORITES,
-                            onClick = { onBrowseModeChange(VideoBrowseMode.FAVORITES) },
-                            testTag = "video_filter_favorites"
-                        )
-                        SubtleTagChip(
-                            label = "Folders",
-                            selected = state.videoBrowseMode == VideoBrowseMode.FOLDERS,
-                            onClick = { onBrowseModeChange(VideoBrowseMode.FOLDERS) },
-                            testTag = "video_filter_folders"
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SubtleTagChip(
+                                label = stringResource(R.string.filter_all),
+                                selected = state.videoBrowseMode == VideoBrowseMode.ALL,
+                                onClick = { onBrowseModeChange(VideoBrowseMode.ALL) },
+                                testTag = "video_filter_all"
+                            )
+                            SubtleTagChip(
+                                label = stringResource(R.string.filter_favorites),
+                                selected = state.videoBrowseMode == VideoBrowseMode.FAVORITES,
+                                onClick = { onBrowseModeChange(VideoBrowseMode.FAVORITES) },
+                                testTag = "video_filter_favorites"
+                            )
+                            SubtleTagChip(
+                                label = "Folders",
+                                selected = state.videoBrowseMode == VideoBrowseMode.FOLDERS,
+                                onClick = { onBrowseModeChange(VideoBrowseMode.FOLDERS) },
+                                testTag = "video_filter_folders"
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(LibrarySortMode.entries, key = { "vsort_${it.name}" }) { mode ->
+                                SubtleTagChip(
+                                    label = mode.label,
+                                    selected = state.settings.videoSort == mode,
+                                    onClick = { onVideoSortChange(mode) },
+                                    testTag = "video_sort_${mode.name.lowercase()}"
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -490,6 +532,7 @@ private fun VideoLibraryView(
                                 onPlay = { onPlayVideo(video) },
                                 onToggleFavorite = { onToggleFavorite(video) },
                                 onEditMetadata = { onEditMetadata(video) },
+                                onOpenStudioTools = { onOpenStudioTools(video) },
                                 onRemove = { onRemoveItem(video) }
                             )
                         }
@@ -506,9 +549,11 @@ private fun VideoLibraryCard(
     onPlay: () -> Unit,
     onToggleFavorite: () -> Unit,
     onEditMetadata: () -> Unit,
+    onOpenStudioTools: () -> Unit,
     onRemove: () -> Unit
 ) {
     val palette = LocalHydrogenPalette.current
+    var menuExpanded by remember { mutableStateOf(false) }
     GlassCapsule(
         modifier = Modifier
             .fillMaxWidth()
@@ -597,21 +642,45 @@ private fun VideoLibraryCard(
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(onClick = onEditMetadata) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = stringResource(R.string.edit_details),
-                        tint = palette.inkMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(onClick = onRemove) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = stringResource(R.string.remove_from_library),
-                        tint = palette.inkMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Video options",
+                            tint = palette.inkMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = palette.card
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.studio_tools), color = palette.ink) },
+                            leadingIcon = { Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = palette.deepAccent) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenStudioTools()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.edit_details), color = palette.ink) },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = palette.deepAccent) },
+                            onClick = {
+                                menuExpanded = false
+                                onEditMetadata()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.remove_from_library), color = palette.ink) },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = palette.inkMuted) },
+                            onClick = {
+                                menuExpanded = false
+                                onRemove()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -650,6 +719,9 @@ private fun CinemaVideoPlayerView(
     onAdjustSubtitleOffset: (Long) -> Unit,
     onResetSubtitleOffset: () -> Unit,
     onSetLoudnessGain: (Int) -> Unit,
+    onShowBookmarksSheet: (Boolean) -> Unit = {},
+    positionFlow: StateFlow<Long>? = null,
+    bassEnergyFlow: StateFlow<Float>? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -737,13 +809,6 @@ private fun CinemaVideoPlayerView(
         modifier = modifier
             .fillMaxSize()
             .background(CinemaEspresso)
-            .bassReactiveEdgeLighting(
-                energy = state.bassEnergy,
-                enabled = state.settings.edgeLightingEnabled && !state.isInPipMode,
-                darkCinema = true,
-                intensityPreset = state.settings.edgeIntensity,
-                accentColor = adaptiveAccent
-            )
             // Release observer for long-press 2× speed boost
             .pointerInput(state.isHoldSpeedBoostActive) {
                 if (!state.isHoldSpeedBoostActive) return@pointerInput
@@ -823,7 +888,7 @@ private fun CinemaVideoPlayerView(
                 detectHorizontalDragGestures(
                     onDragStart = {
                         isHorizontalScrubbing = true
-                        scrubStartPosMs = state.positionMs
+                        scrubStartPosMs = positionFlow?.value ?: state.positionMs
                         scrubDeltaMs = 0L
                     },
                     onDragEnd = {
@@ -1143,6 +1208,13 @@ private fun CinemaVideoPlayerView(
                         )
                     }
                     GlassIconCapsule(
+                        icon = Icons.Rounded.BookmarkBorder,
+                        contentDescription = "Bookmarks",
+                        onClick = { onShowBookmarksSheet(true) },
+                        darkCinema = true,
+                        testTag = "video_bookmarks_button"
+                    )
+                    GlassIconCapsule(
                         icon = Icons.Rounded.Subtitles,
                         contentDescription = "Subtitles and audio tracks",
                         onClick = { onShowTracksSheet(true) },
@@ -1193,8 +1265,23 @@ private fun CinemaVideoPlayerView(
                             onSeek = onSeek,
                             darkCinema = true,
                             accentColor = adaptiveAccent,
-                            testTag = "video_wave_progress"
+                            testTag = "video_wave_progress",
+                            positionFlow = positionFlow,
+                            bassEnergyFlow = bassEnergyFlow
                         )
+                        val controlScope = rememberCoroutineScope()
+                        val reducedMotion = rememberReducedMotion()
+                        var videoPlayPulse by remember { mutableIntStateOf(0) }
+                        val prevNudge = remember { Animatable(0f) }
+                        val rewindNudge = remember { Animatable(0f) }
+                        val forwardNudge = remember { Animatable(0f) }
+                        val nextNudge = remember { Animatable(0f) }
+                        val playInteraction = remember { MutableInteractionSource() }
+                        val prevInteraction = remember { MutableInteractionSource() }
+                        val rewindInteraction = remember { MutableInteractionSource() }
+                        val forwardInteraction = remember { MutableInteractionSource() }
+                        val nextInteraction = remember { MutableInteractionSource() }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1209,11 +1296,15 @@ private fun CinemaVideoPlayerView(
                                     darkCinema = true,
                                     testTag = "video_speed_button"
                                 ) {
-                                    Text(
-                                        text = "${state.settings.videoPlaybackSpeed}x".replace(".0x", "x"),
-                                        style = TabularTimestampStyle,
-                                        color = palette.highlight
-                                    )
+                                    AnimatedValueLabel(
+                                        text = "${state.settings.videoPlaybackSpeed}x".replace(".0x", "x")
+                                    ) { speedLabel ->
+                                        Text(
+                                            text = speedLabel,
+                                            style = TabularTimestampStyle,
+                                            color = palette.highlight
+                                        )
+                                    }
                                 }
                             }
 
@@ -1222,75 +1313,148 @@ private fun CinemaVideoPlayerView(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 IconButton(
-                                    onClick = onSkipPreviousVideo,
-                                    modifier = Modifier.testTag("video_prev_button")
+                                    onClick = {
+                                        if (!reducedMotion) {
+                                            controlScope.launch {
+                                                prevNudge.snapTo(-6f)
+                                                prevNudge.animateTo(0f, spring(dampingRatio = 0.52f, stiffness = 460f))
+                                            }
+                                        }
+                                        onSkipPreviousVideo()
+                                    },
+                                    interactionSource = prevInteraction,
+                                    modifier = Modifier
+                                        .pressSpring(prevInteraction, pressedScale = 0.86f)
+                                        .testTag("video_prev_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.SkipPrevious,
                                         contentDescription = "Previous video",
                                         tint = VideoIvoryText,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .graphicsLayer { translationX = prevNudge.value.dp.toPx() }
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onSeekBy(-(doubleTapSeekSec * 1000L)) },
-                                    modifier = Modifier.testTag("video_rewind_button")
+                                    onClick = {
+                                        if (!reducedMotion) {
+                                            controlScope.launch {
+                                                rewindNudge.snapTo(-28f)
+                                                rewindNudge.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 420f))
+                                            }
+                                        }
+                                        onSeekBy(-(doubleTapSeekSec * 1000L))
+                                    },
+                                    interactionSource = rewindInteraction,
+                                    modifier = Modifier
+                                        .pressSpring(rewindInteraction, pressedScale = 0.86f)
+                                        .testTag("video_rewind_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Replay10,
                                         contentDescription = "Rewind $doubleTapSeekSec seconds",
                                         tint = VideoIvoryText,
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .graphicsLayer { rotationZ = rewindNudge.value }
                                     )
                                 }
                                 Box(
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(palette.highlight, palette.primary, palette.deepAccent)
-                                            )
-                                        )
-                                        .testTag("video_play_pause_button")
-                                        .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onTogglePlayPause()
-                                        },
+                                    modifier = Modifier.size(66.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    PlayPauseMorphIcon(
-                                        isPlaying = state.isPlaying,
-                                        tint = AlabasterCard,
-                                        size = 28.dp
+                                    PlayPulseRingOverlay(
+                                        trigger = videoPlayPulse,
+                                        color = palette.highlight,
+                                        size = 66.dp
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .pressSpring(playInteraction, pressedScale = 0.90f)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(palette.highlight, palette.primary, palette.deepAccent)
+                                                )
+                                            )
+                                            .goldSheenSweep(trigger = videoPlayPulse)
+                                            .testTag("video_play_pause_button")
+                                            .clickable(
+                                                interactionSource = playInteraction,
+                                                indication = null
+                                            ) {
+                                                videoPlayPulse++
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onTogglePlayPause()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        PlayPauseMorphIcon(
+                                            isPlaying = state.isPlaying,
+                                            tint = AlabasterCard,
+                                            size = 28.dp
+                                        )
+                                    }
                                 }
                                 IconButton(
-                                    onClick = { onSeekBy(doubleTapSeekSec * 1000L) },
-                                    modifier = Modifier.testTag("video_forward_button")
+                                    onClick = {
+                                        if (!reducedMotion) {
+                                            controlScope.launch {
+                                                forwardNudge.snapTo(28f)
+                                                forwardNudge.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 420f))
+                                            }
+                                        }
+                                        onSeekBy(doubleTapSeekSec * 1000L)
+                                    },
+                                    interactionSource = forwardInteraction,
+                                    modifier = Modifier
+                                        .pressSpring(forwardInteraction, pressedScale = 0.86f)
+                                        .testTag("video_forward_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Forward10,
                                         contentDescription = "Forward $doubleTapSeekSec seconds",
                                         tint = VideoIvoryText,
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .graphicsLayer { rotationZ = forwardNudge.value }
                                     )
                                 }
                                 IconButton(
-                                    onClick = onSkipNextVideo,
-                                    modifier = Modifier.testTag("video_next_button")
+                                    onClick = {
+                                        if (!reducedMotion) {
+                                            controlScope.launch {
+                                                nextNudge.snapTo(6f)
+                                                nextNudge.animateTo(0f, spring(dampingRatio = 0.52f, stiffness = 460f))
+                                            }
+                                        }
+                                        onSkipNextVideo()
+                                    },
+                                    interactionSource = nextInteraction,
+                                    modifier = Modifier
+                                        .pressSpring(nextInteraction, pressedScale = 0.86f)
+                                        .testTag("video_next_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.SkipNext,
                                         contentDescription = "Next video",
                                         tint = VideoIvoryText,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .graphicsLayer { translationX = nextNudge.value.dp.toPx() }
                                     )
                                 }
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = onToggleEdgeLighting) {
+                                val edgeInteraction = remember { MutableInteractionSource() }
+                                IconButton(
+                                    onClick = onToggleEdgeLighting,
+                                    interactionSource = edgeInteraction,
+                                    modifier = Modifier.pressSpring(edgeInteraction, pressedScale = 0.86f)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = stringResource(R.string.edge_lighting),

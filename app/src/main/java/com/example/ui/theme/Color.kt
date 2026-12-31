@@ -34,6 +34,11 @@ val VioletPrimary = Color(0xFF8A38F5)
 val VioletHighlight = Color(0xFFC899FF)
 val VioletDeep = Color(0xFF6318C7)
 
+// Ocean Visualizer Accents
+val OceanPrimary = Color(0xFF2896C9)
+val OceanHighlight = Color(0xFF8BE2FF)
+val OceanDeep = Color(0xFF0D4E7A)
+
 // Charcoal Typography & Neutrals
 val CharcoalInk = Color(0xFF221F1B)
 val WarmSlate = Color(0xFF5C564D)

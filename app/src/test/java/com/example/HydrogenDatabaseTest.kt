@@ -130,7 +130,11 @@ class HydrogenDatabaseTest {
                 subtitleSize = "SMALL",
                 subtitleBgOpacity = 0.7f,
                 subtitleOffsetMs = 500L,
-                sleepFadeOutSec = 30
+                sleepFadeOutSec = 30,
+                visualizerColorMode = "GOLD",
+                musicSortMode = "TITLE",
+                videoSortMode = "DURATION",
+                autoResumeOnHeadset = false
             )
         )
         val loaded = settingsDao.getSettings()
@@ -155,6 +159,10 @@ class HydrogenDatabaseTest {
         assertEquals(0.7f, loaded?.subtitleBgOpacity)
         assertEquals(500L, loaded?.subtitleOffsetMs)
         assertEquals(30, loaded?.sleepFadeOutSec)
+        assertEquals("GOLD", loaded?.visualizerColorMode)
+        assertEquals("TITLE", loaded?.musicSortMode)
+        assertEquals("DURATION", loaded?.videoSortMode)
+        assertEquals(false, loaded?.autoResumeOnHeadset)
     }
 
     @Test
@@ -189,5 +197,26 @@ class HydrogenDatabaseTest {
         assertEquals("Custom Album", updated?.album)
         assertEquals("/data/user/0/custom_art/cover_77.jpg", updated?.artworkPath)
         assertTrue(updated?.hasCustomMetadata == true)
+    }
+
+    @Test
+    fun manualImport_flagPersistsAcrossQueries() = runTest {
+        val mediaDao = database.mediaDao()
+        val id = mediaDao.insert(
+            MediaItemEntity(
+                uri = "content://com.android.providers.downloads.documents/document/88",
+                mediaType = MediaType.AUDIO.name,
+                title = "Imported Demo",
+                artist = "Studio",
+                album = "Local Library",
+                durationMs = 155_000L,
+                folderName = "Imported",
+                isManualImport = true
+            )
+        )
+        val loaded = mediaDao.getById(id)
+        assertNotNull(loaded)
+        assertTrue(loaded?.isManualImport == true)
+        assertEquals("Imported", loaded?.folderName)
     }
 }

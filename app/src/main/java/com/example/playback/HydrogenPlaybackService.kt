@@ -3,6 +3,12 @@ package com.example.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -21,6 +27,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.EqBandInfo
 import com.example.data.EqPreset
+import com.example.data.RoomReverbPreset
 import com.example.widget.HydrogenMiniWidgetProvider
 
 /**
@@ -29,10 +36,17 @@ import com.example.widget.HydrogenMiniWidgetProvider
  */
 object PlaybackEngineBridge {
     val effectsManager = AudioEffectsManager()
+    val balanceProcessor = StereoBalanceAudioProcessor()
     @Volatile
     private var skipSilenceApplier: ((Boolean) -> Unit)? = null
     @Volatile
     private var pendingSkipSilence: Boolean = false
+    @Volatile
+    var autoResumeOnHeadset: Boolean = true
+    @Volatile
+    var lastTitle: String = "Hydrogen"
+    @Volatile
+    var lastPlaying: Boolean = false
 
     fun attachSkipSilence(applier: (Boolean) -> Unit) {
         skipSilenceApplier = applier
@@ -64,6 +78,14 @@ object PlaybackEngineBridge {
         effectsManager.applyLoudnessGain(gainMb)
     }
 
+    fun applyReverbPreset(preset: RoomReverbPreset) {
+        effectsManager.applyReverbPreset(preset)
+    }
+
+    fun applyAudioBalance(balance: Float) {
+        balanceProcessor.setBalance(balance)
+    }
+
     fun getEqBands(): List<EqBandInfo> = effectsManager.getBandMetadata()
 }
 
@@ -71,9 +93,40 @@ object PlaybackEngineBridge {
 class HydrogenPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var audioManager: AudioManager? = null
+    private var audioDevicesInitialized = false
+    private var wasPlayingBeforeDisconnect = false
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            if (!audioDevicesInitialized) {
+                audioDevicesInitialized = true
+                return
+            }
+            if (!PlaybackEngineBridge.autoResumeOnHeadset) return
+            val hasOutputHeadset = addedDevices?.any { isHeadsetOrBluetoothOutput(it) } == true
+            if (!hasOutputHeadset) return
+            val player = mediaSession?.player ?: return
+            if (player.currentMediaItem != null && !player.isPlaying &&
+                (wasPlayingBeforeDisconnect || player.currentPosition > 0L)
+            ) {
+                wasPlayingBeforeDisconnect = false
+                player.play()
+                pushWidgetUpdate()
+            }
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            val lostHeadset = removedDevices?.any { isHeadsetOrBluetoothOutput(it) } == true
+            if (lostHeadset && mediaSession?.player?.isPlaying == true) {
+                wasPlayingBeforeDisconnect = true
+            }
+        }
+    }
 
     private val widgetSyncListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) wasPlayingBeforeDisconnect = false
             pushWidgetUpdate()
         }
 
@@ -102,7 +155,12 @@ class HydrogenPlaybackService : MediaSessionService() {
             ): AudioSink {
                 return runCatching {
                     DefaultAudioSink.Builder(context)
-                        .setAudioProcessors(arrayOf(TeeAudioProcessor(HydrogenAudioBufferSink())))
+                        .setAudioProcessors(
+                            arrayOf(
+                                PlaybackEngineBridge.balanceProcessor,
+                                TeeAudioProcessor(HydrogenAudioBufferSink())
+                            )
+                        )
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .build()
@@ -144,6 +202,11 @@ class HydrogenPlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(sessionActivity)
             .build()
+
+        audioManager = getSystemService(AudioManager::class.java)
+        runCatching {
+            audioManager?.registerAudioDeviceCallback(audioDeviceCallback, Handler(Looper.getMainLooper()))
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -152,6 +215,17 @@ class HydrogenPlaybackService : MediaSessionService() {
             ACTION_TOGGLE_PLAY -> {
                 if (player != null) {
                     if (player.isPlaying) player.pause() else player.play()
+                    pushWidgetUpdate()
+                }
+            }
+            ACTION_SKIP_PREVIOUS -> {
+                if (player != null) {
+                    if (player.currentPosition > 3000L || !player.hasPreviousMediaItem()) {
+                        player.seekTo(0L)
+                    } else {
+                        player.seekToPreviousMediaItem()
+                    }
+                    player.play()
                     pushWidgetUpdate()
                 }
             }
@@ -169,12 +243,19 @@ class HydrogenPlaybackService : MediaSessionService() {
     private fun pushWidgetUpdate() {
         val player = mediaSession?.player ?: return
         val metadata = player.currentMediaItem?.mediaMetadata
+        val title = metadata?.title?.toString() ?: "Hydrogen"
+        PlaybackEngineBridge.lastTitle = title
+        PlaybackEngineBridge.lastPlaying = player.isPlaying
         HydrogenMiniWidgetProvider.updateAll(
             context = this,
-            title = metadata?.title?.toString() ?: "Hydrogen",
+            title = title,
             subtitle = metadata?.artist?.toString() ?: "Local Library",
-            isPlaying = player.isPlaying
+            isPlaying = player.isPlaying,
+            artworkRef = metadata?.artworkUri?.toString()
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            HydrogenTileService.requestUpdate(this)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -188,6 +269,8 @@ class HydrogenPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        runCatching { audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback) }
+        audioManager = null
         BassEnergyBus.reset()
         PlaybackEngineBridge.detachSkipSilence()
         PlaybackEngineBridge.effectsManager.release()
@@ -200,8 +283,23 @@ class HydrogenPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    private fun isHeadsetOrBluetoothOutput(device: AudioDeviceInfo): Boolean {
+        if (!device.isSink) return false
+        return when (device.type) {
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> true
+            else -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+        }
+    }
+
     companion object {
         const val ACTION_TOGGLE_PLAY = "com.example.action.TOGGLE_PLAY"
         const val ACTION_SKIP_NEXT = "com.example.action.SKIP_NEXT"
+        const val ACTION_SKIP_PREVIOUS = "com.example.action.SKIP_PREVIOUS"
     }
 }

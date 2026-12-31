@@ -1,11 +1,13 @@
 package com.example
 
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import com.example.data.AppIconStyle
@@ -174,7 +176,6 @@ class MainActivityLaunchTest {
                     onShowQueueSheet = {},
                     onShowEqSheet = {},
                     onShowFullLyricsSheet = {},
-                    onOpenSettings = {},
                     contentBottomPadding = 114.dp
                 )
             }
@@ -182,7 +183,73 @@ class MainActivityLaunchTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Clair de Lune").assertExists()
         composeRule.onNodeWithText("Lyrics").assertExists()
+        composeRule.onNodeWithTag("music_wave_progress").assertExists()
         composeRule.onNodeWithTag("music_ab_loop_button").assertExists()
+        composeRule.onNodeWithTag("music_eq_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun emptyMusicScreen_showsImportAudioButton() {
+        val state = HydrogenUiState(
+            currentTab = HydrogenTab.MUSIC,
+            hasPlayedOpening = true,
+            hasAudioPermission = true,
+            allMedia = emptyList()
+        )
+        composeRule.setContent {
+            HydrogenTheme {
+                MusicScreen(
+                    state = state,
+                    onRequestPermissions = {},
+                    onRescan = {},
+                    onPlayMedia = { _, _ -> },
+                    onPlayNext = {},
+                    onTogglePlayPause = {},
+                    onSeek = {},
+                    onSkipNext = {},
+                    onSkipPrevious = {},
+                    onToggleShuffle = {},
+                    onCycleRepeat = {},
+                    onToggleFavorite = {},
+                    onToggleEdgeLighting = {},
+                    onSetMusicSpeed = {},
+                    onSetSleepTimer = {},
+                    onSetEqPreset = {},
+                    onSetBandLevel = { _, _ -> },
+                    onSetBassBoost = {},
+                    onSetLoudnessGain = {},
+                    onToggleSkipSilence = {},
+                    onToggleLyricsInline = {},
+                    onAdjustLyricsOffset = {},
+                    onResetLyricsOffset = {},
+                    onSetLyricsTextSize = {},
+                    onPickLrcFile = {},
+                    onToggleAbLoop = {},
+                    onClearAbLoop = {},
+                    onMoveQueueItem = { _, _ -> },
+                    onRemoveFromQueue = {},
+                    onClearQueue = {},
+                    onSaveQueueAsPlaylist = {},
+                    onSearchChange = {},
+                    onBrowseModeChange = {},
+                    onSelectGroup = {},
+                    onSelectPlaylist = {},
+                    onCreatePlaylist = {},
+                    onRenamePlaylist = { _, _ -> },
+                    onDeletePlaylist = {},
+                    onAddTrackToPlaylist = { _, _ -> },
+                    onRemoveTrackFromPlaylist = { _, _ -> },
+                    onRemoveItem = {},
+                    onShowLibrarySheet = {},
+                    onShowQueueSheet = {},
+                    onShowEqSheet = {},
+                    onShowFullLyricsSheet = {},
+                    contentBottomPadding = 114.dp
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("music_empty_import_button").assertExists()
     }
 
     @Test
@@ -228,6 +295,8 @@ class MainActivityLaunchTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Morning Light").assertExists()
         composeRule.onNodeWithText("Folders").assertExists()
+        composeRule.onNodeWithTag("video_sort_newest").assertDoesNotExist()
+        composeRule.onNodeWithTag("video_sort_recently_added").assertExists()
     }
 
     @Test
@@ -259,13 +328,72 @@ class MainActivityLaunchTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Settings").assertExists()
+        composeRule.onNodeWithTag("settings_tab_bar").assertExists()
+
+        // Appearance (Look) tab is active by default
         composeRule.onNodeWithTag("theme_chip_obsidian").assertExists()
         composeRule.onNodeWithTag("accent_chip_rose_gold").assertExists()
         composeRule.onNodeWithTag("app_icon_option_electric_violet").assertExists()
         composeRule.onNodeWithTag("replay_opening_button").assertExists()
-        composeRule.onNodeWithTag("double_tap_seek_15").assertExists()
+        composeRule.onNodeWithTag("visualizer_color_gold").assertExists()
+
+        // Switch to Audio tab
+        composeRule.onNodeWithTag("settings_tab_audio").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_skip_silence_switch").assertExists()
+        composeRule.onNodeWithTag("settings_auto_resume_headset_switch").assertExists()
         composeRule.onNodeWithTag("settings_sleep_fade_20").assertExists()
         composeRule.onNodeWithText("Deep Bass").assertExists()
+
+        // Switch to Video tab
+        composeRule.onNodeWithTag("settings_tab_video").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("double_tap_seek_15").assertExists()
+        composeRule.onNodeWithTag("settings_resume_video_switch").assertExists()
+        composeRule.onNodeWithTag("settings_autoplay_video_switch").assertExists()
+
+        // Switch to Library tab
+        composeRule.onNodeWithTag("settings_tab_library").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_sort_recently_added").assertExists()
+        composeRule.onNodeWithTag("min_dur_30000").assertExists()
+        composeRule.onNodeWithText("Classical").assertExists()
+    }
+
+    @Test
+    fun homeScreen_showsSmartResumeBadgeWithRemainingTime() {
+        val partiallyPlayed = sampleAudio.copy(
+            lastPositionMs = 120_000L,
+            lastPlayedAt = 1_700_000_000L
+        )
+        val state = HydrogenUiState(
+            hasPlayedOpening = true,
+            hasAudioPermission = true,
+            hasVideoPermission = true,
+            hasCompletedInitialScan = true,
+            allMedia = listOf(partiallyPlayed)
+        )
+        composeRule.setContent {
+            HydrogenTheme {
+                HomeScreen(
+                    state = state,
+                    onRequestPermissions = {},
+                    onOpenSettings = {},
+                    onOpenAppPreferences = {},
+                    onOpenSleepTools = {},
+                    onRescan = {},
+                    onSelectTab = {},
+                    onPlayMedia = {},
+                    onTogglePlayPause = {},
+                    onToggleShowAll = {},
+                    permissionPermanentlyDenied = false,
+                    contentBottomPadding = 114.dp
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_continue_badge", useUnmergedTree = true)
+            .assertExists()
+            .assertTextEquals("RESUME · 3:02 LEFT")
     }
 }

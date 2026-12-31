@@ -6,14 +6,17 @@ import com.example.data.AudioQualityInfo
 import com.example.data.EdgeLightIntensity
 import com.example.data.EqPreset
 import com.example.data.HomeSortMode
+import com.example.data.LibrarySortMode
 import com.example.data.LyricsParser
 import com.example.data.MediaItemEntity
+import com.example.data.MediaStoreScanner
 import com.example.data.MediaType
 import com.example.data.MetadataExtractor
 import com.example.data.PlayerSettingsEntity
 import com.example.data.SmartPlaylistKind
 import com.example.data.SubtitleSizeOption
 import com.example.data.ThemeAccent
+import com.example.data.VisualizerColorMode
 import com.example.playback.BassEnergyAnalyzer
 import com.example.ui.HydrogenUiState
 import com.example.ui.formatCountdown
@@ -307,5 +310,105 @@ class ExampleUnitTest {
     fun playerSettings_defaultsAndPersistsSleepFadeOutSec() {
         assertEquals(20, PlayerSettingsEntity().sleepFadeOutSec)
         assertEquals(30, PlayerSettingsEntity(sleepFadeOutSec = 30).sleepFadeOutSec)
+    }
+
+    @Test
+    fun mediaStoreScanner_excludesNonMusicAudioAndKeepsSongs() {
+        assertTrue(MediaStoreScanner.isNonMusicAudio("Recordings", "Recordings/", "meeting.m4a"))
+        assertTrue(MediaStoreScanner.isNonMusicAudio("Call", "Recordings/Call/", "call_rec_123.amr"))
+        assertTrue(MediaStoreScanner.isNonMusicAudio("Notifications", "media/audio/notifications/", "chime.ogg"))
+        assertTrue(MediaStoreScanner.isNonMusicAudio("Ringtones", "Ringtones/", "classic.mp3"))
+        assertTrue(MediaStoreScanner.isNonMusicAudio("Alarms", "Alarms/", "dawn.ogg"))
+        assertTrue(MediaStoreScanner.isNonMusicAudio("WhatsApp Voice Notes", "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes/", "PTT-20261229-WA0001.opus"))
+        assertTrue(MediaStoreScanner.isNonMusicAudio("Downloads", "Download/", "voice_memo_04.m4a"))
+        assertTrue(MediaStoreScanner.isNonMusicAudio("Podcasts", "Podcasts/", "episode_1.mp3"))
+
+        assertFalse(MediaStoreScanner.isNonMusicAudio("Music", "Music/Albums/", "clair_de_lune.flac"))
+        assertFalse(MediaStoreScanner.isNonMusicAudio("Classical", "Music/Classical/", "nocturne.mp3"))
+        assertFalse(MediaStoreScanner.isNonMusicAudio("Download", "Download/", "golden_hour.m4a"))
+    }
+
+    @Test
+    fun playerSettings_defaultsAndParsesV7Preferences() {
+        val defaults = PlayerSettingsEntity()
+        assertEquals(VisualizerColorMode.VIOLET, defaults.visualizerColor)
+        assertEquals(LibrarySortMode.RECENTLY_ADDED, defaults.musicSort)
+        assertEquals(LibrarySortMode.RECENTLY_ADDED, defaults.videoSort)
+        assertTrue(defaults.autoResumeOnHeadset)
+
+        val custom = PlayerSettingsEntity(
+            visualizerColorMode = "OCEAN",
+            musicSortMode = "MOST_PLAYED",
+            videoSortMode = "DURATION",
+            autoResumeOnHeadset = false
+        )
+        assertEquals(VisualizerColorMode.OCEAN, custom.visualizerColor)
+        assertEquals(LibrarySortMode.MOST_PLAYED, custom.musicSort)
+        assertEquals(LibrarySortMode.DURATION, custom.videoSort)
+        assertFalse(custom.autoResumeOnHeadset)
+
+        val invalid = PlayerSettingsEntity(
+            visualizerColorMode = "UNKNOWN",
+            musicSortMode = "UNKNOWN",
+            videoSortMode = "UNKNOWN"
+        )
+        assertEquals(VisualizerColorMode.VIOLET, invalid.visualizerColor)
+        assertEquals(LibrarySortMode.RECENTLY_ADDED, invalid.musicSort)
+        assertEquals(LibrarySortMode.RECENTLY_ADDED, invalid.videoSort)
+    }
+
+    @Test
+    fun uiState_sortsAudioAndVideoByLibrarySortMode() {
+        val a = MediaItemEntity(
+            id = 1L,
+            uri = "u1",
+            mediaType = MediaType.AUDIO.name,
+            title = "Zebra",
+            artist = "Alpha",
+            album = "Al",
+            durationMs = 180_000L,
+            addedAt = 100L,
+            playCount = 1
+        )
+        val b = MediaItemEntity(
+            id = 2L,
+            uri = "u2",
+            mediaType = MediaType.AUDIO.name,
+            title = "Amber",
+            artist = "Zulu",
+            album = "Al",
+            durationMs = 300_000L,
+            addedAt = 200L,
+            playCount = 8
+        )
+        val v1 = MediaItemEntity(
+            id = 3L,
+            uri = "u3",
+            mediaType = MediaType.VIDEO.name,
+            title = "Short Clip",
+            artist = "Cam",
+            album = "DCIM",
+            durationMs = 15_000L,
+            addedAt = 300L
+        )
+        val v2 = MediaItemEntity(
+            id = 4L,
+            uri = "u4",
+            mediaType = MediaType.VIDEO.name,
+            title = "Long Film",
+            artist = "Cam",
+            album = "Movies",
+            durationMs = 600_000L,
+            addedAt = 150L
+        )
+        val base = HydrogenUiState(allMedia = listOf(a, b, v1, v2))
+
+        assertEquals(listOf(b, a), base.copy(settings = PlayerSettingsEntity(musicSortMode = "RECENTLY_ADDED")).filteredAudioItems)
+        assertEquals(listOf(b, a), base.copy(settings = PlayerSettingsEntity(musicSortMode = "TITLE")).filteredAudioItems)
+        assertEquals(listOf(a, b), base.copy(settings = PlayerSettingsEntity(musicSortMode = "ARTIST")).filteredAudioItems)
+        assertEquals(listOf(b, a), base.copy(settings = PlayerSettingsEntity(musicSortMode = "DURATION")).filteredAudioItems)
+        assertEquals(listOf(b, a), base.copy(settings = PlayerSettingsEntity(musicSortMode = "MOST_PLAYED")).filteredAudioItems)
+        assertEquals(listOf(v2, v1), base.copy(settings = PlayerSettingsEntity(videoSortMode = "DURATION")).filteredVideoItems)
+        assertEquals(listOf(v1, v2), base.copy(settings = PlayerSettingsEntity(videoSortMode = "RECENTLY_ADDED")).filteredVideoItems)
     }
 }

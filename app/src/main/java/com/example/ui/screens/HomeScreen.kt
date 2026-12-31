@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -40,7 +41,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +60,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.StateFlow
 import com.example.R
 import com.example.data.HydrogenTab
 import com.example.data.MediaItemEntity
@@ -63,8 +71,12 @@ import com.example.ui.components.GlassCapsuleButton
 import com.example.ui.components.GlassIconCapsule
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.MiniWaveProgressLine
+import com.example.ui.components.NowPlayingBars
 import com.example.ui.components.PlayPauseMorphIcon
+import com.example.ui.components.PlayPulseRingOverlay
 import com.example.ui.components.StaggeredEntrance
+import com.example.ui.components.goldSheenSweep
+import com.example.ui.components.pressSpring
 import com.example.ui.formatCountdown
 import com.example.ui.formatDuration
 import com.example.ui.theme.AlabasterCard
@@ -81,6 +93,7 @@ fun HomeScreen(
     onRequestPermissions: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAppPreferences: () -> Unit,
+    onOpenInsights: () -> Unit = {},
     onOpenSleepTools: () -> Unit,
     onRescan: () -> Unit,
     onSelectTab: (HydrogenTab) -> Unit,
@@ -90,6 +103,8 @@ fun HomeScreen(
     onSearchChange: (String) -> Unit = {},
     permissionPermanentlyDenied: Boolean,
     contentBottomPadding: Dp,
+    positionFlow: StateFlow<Long>? = null,
+    bassEnergyFlow: StateFlow<Float>? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalHydrogenPalette.current
@@ -146,6 +161,13 @@ fun HomeScreen(
                                 )
                             }
                         }
+                        GlassIconCapsule(
+                            icon = Icons.Rounded.Insights,
+                            contentDescription = "Listening insights",
+                            onClick = onOpenInsights,
+                            testTag = "home_insights_button",
+                            iconSize = 20.dp
+                        )
                         GlassIconCapsule(
                             icon = Icons.Rounded.Settings,
                             contentDescription = "Settings",
@@ -351,6 +373,7 @@ fun HomeScreen(
                                 DeviceMediaRow(
                                     item = item,
                                     isActive = state.activeMedia?.id == item.id,
+                                    isPlaying = state.activeMedia?.id == item.id && state.isPlaying,
                                     onClick = { onPlayMedia(item) }
                                 )
                             }
@@ -360,19 +383,24 @@ fun HomeScreen(
                     state.continueItem?.let { hero ->
                         item(key = "continue_hero") {
                             val isActiveHero = state.activeMedia?.id == hero.id
-                            val progress = if (isActiveHero && state.durationMs > 0L) {
-                                state.currentProgress
-                            } else if (hero.durationMs > 0L) {
-                                (hero.lastPositionMs.toFloat() / hero.durationMs.toFloat()).coerceIn(0f, 1f)
+                            val effectiveDurationMs = if (isActiveHero && state.durationMs > 0L) state.durationMs else hero.durationMs
+                            val effectivePosMs = if (isActiveHero) state.positionMs else hero.lastPositionMs
+                            val progress = if (effectiveDurationMs > 0L) {
+                                (effectivePosMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0f, 1f)
                             } else {
                                 0f
                             }
                             StaggeredEntrance(index = 0) {
                                 ContinueHeroCapsule(
                                     item = hero,
+                                    isActive = isActiveHero,
                                     isPlaying = isActiveHero && state.isPlaying,
                                     progress = progress,
+                                    positionMs = effectivePosMs,
+                                    durationMs = effectiveDurationMs,
                                     bassEnergy = if (isActiveHero) state.bassEnergy else 0f,
+                                    positionFlow = if (isActiveHero) positionFlow else null,
+                                    bassEnergyFlow = if (isActiveHero) bassEnergyFlow else null,
                                     onOpen = { onPlayMedia(hero) },
                                     onTogglePlay = {
                                         if (isActiveHero) onTogglePlayPause() else onPlayMedia(hero)
@@ -441,6 +469,7 @@ fun HomeScreen(
                             DeviceMediaRow(
                                 item = item,
                                 isActive = state.activeMedia?.id == item.id,
+                                isPlaying = state.activeMedia?.id == item.id && state.isPlaying,
                                 onClick = { onPlayMedia(item) }
                             )
                         }
@@ -638,18 +667,39 @@ private fun EmptyHomeGallery(
 @Composable
 private fun ContinueHeroCapsule(
     item: MediaItemEntity,
+    isActive: Boolean,
     isPlaying: Boolean,
     progress: Float,
+    positionMs: Long,
+    durationMs: Long,
     bassEnergy: Float,
     onOpen: () -> Unit,
-    onTogglePlay: () -> Unit
+    onTogglePlay: () -> Unit,
+    positionFlow: StateFlow<Long>? = null,
+    bassEnergyFlow: StateFlow<Float>? = null
 ) {
     val palette = LocalHydrogenPalette.current
+    val remainingMs = (durationMs - positionMs).coerceAtLeast(0L)
+    val badgeText = when {
+        isPlaying -> "NOW PLAYING"
+        isActive && remainingMs > 1_000L -> "PAUSED · ${formatDuration(remainingMs)} LEFT"
+        positionMs > 2_000L && remainingMs > 1_000L -> "RESUME · ${formatDuration(remainingMs)} LEFT"
+        item.isVideo -> stringResource(R.string.continue_watching).uppercase()
+        else -> stringResource(R.string.continue_listening).uppercase()
+    }
+    val cardInteraction = remember { MutableInteractionSource() }
+    val playInteraction = remember { MutableInteractionSource() }
+    var playPulse by remember { mutableIntStateOf(0) }
     GlassCapsule(
         modifier = Modifier
             .fillMaxWidth()
+            .pressSpring(cardInteraction, pressedScale = 0.975f)
             .testTag("home_continue_card")
-            .clickable(onClick = onOpen),
+            .clickable(
+                interactionSource = cardInteraction,
+                indication = ripple(color = palette.primary.copy(alpha = 0.4f)),
+                onClick = onOpen
+            ),
         shape = RoundedCornerShape(30.dp),
         elevation = 12.dp
     ) {
@@ -657,7 +707,7 @@ private fun ContinueHeroCapsule(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -675,13 +725,12 @@ private fun ContinueHeroCapsule(
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
-                        text = if (item.isVideo) {
-                            stringResource(R.string.continue_watching).uppercase()
-                        } else {
-                            stringResource(R.string.continue_listening).uppercase()
-                        },
+                        text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.deepAccent
+                        color = palette.deepAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("home_continue_badge")
                     )
                     Text(
                         text = item.title,
@@ -700,31 +749,69 @@ private fun ContinueHeroCapsule(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(palette.highlight, palette.primary, palette.deepAccent)
-                            )
-                        )
-                        .testTag("home_continue_play_button")
-                        .clickable(onClick = onTogglePlay),
+                    modifier = Modifier.size(56.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    PlayPauseMorphIcon(
-                        isPlaying = isPlaying,
-                        tint = AlabasterCard,
-                        size = 24.dp
+                    PlayPulseRingOverlay(
+                        trigger = playPulse,
+                        color = palette.primary,
+                        size = 56.dp
                     )
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .pressSpring(playInteraction, pressedScale = 0.90f)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(palette.highlight, palette.primary, palette.deepAccent)
+                                )
+                            )
+                            .goldSheenSweep(trigger = playPulse)
+                            .testTag("home_continue_play_button")
+                            .clickable(
+                                interactionSource = playInteraction,
+                                indication = ripple(color = androidx.compose.ui.graphics.Color.White)
+                            ) {
+                                playPulse++
+                                onTogglePlay()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayPauseMorphIcon(
+                            isPlaying = isPlaying,
+                            tint = AlabasterCard,
+                            size = 24.dp
+                        )
+                    }
                 }
             }
             MiniWaveProgressLine(
                 progress = progress,
                 isPlaying = isPlaying,
                 bassEnergy = bassEnergy,
+                positionFlow = positionFlow,
+                durationMs = durationMs,
+                bassEnergyFlow = bassEnergyFlow,
                 modifier = Modifier.fillMaxWidth()
             )
+            if (durationMs > 0L) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = formatDuration(positionMs),
+                        style = TabularTimestampStyle,
+                        color = palette.inkMuted
+                    )
+                    Text(
+                        text = formatDuration(durationMs),
+                        style = TabularTimestampStyle,
+                        color = palette.inkMuted
+                    )
+                }
+            }
         }
     }
 }
@@ -739,10 +826,16 @@ private fun LibraryGatewayCapsule(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalHydrogenPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
     GlassCapsule(
         modifier = modifier
+            .pressSpring(interactionSource, pressedScale = 0.96f)
             .testTag(testTag)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = palette.primary.copy(alpha = 0.4f)),
+                onClick = onClick
+            ),
         shape = RoundedCornerShape(26.dp),
         elevation = 8.dp
     ) {
@@ -798,15 +891,22 @@ private fun LibraryGatewayCapsule(
 private fun DeviceMediaRow(
     item: MediaItemEntity,
     isActive: Boolean,
+    isPlaying: Boolean,
     onClick: () -> Unit
 ) {
     val palette = LocalHydrogenPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .pressSpring(interactionSource, pressedScale = 0.975f)
                 .clip(RoundedCornerShape(18.dp))
-                .clickable(onClick = onClick)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = ripple(color = palette.primary.copy(alpha = 0.35f)),
+                    onClick = onClick
+                )
                 .padding(vertical = 8.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -817,21 +917,36 @@ private fun DeviceMediaRow(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(3.dp)
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(palette.card.copy(alpha = 0.92f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (item.isVideo) Icons.Rounded.Videocam else Icons.Rounded.MusicNote,
-                        contentDescription = if (item.isVideo) "Video" else "Audio",
-                        tint = palette.deepAccent,
-                        modifier = Modifier.size(11.dp)
-                    )
+                if (isActive) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.42f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        NowPlayingBars(
+                            isPlaying = isPlaying,
+                            color = palette.highlight
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(3.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(palette.card.copy(alpha = 0.92f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (item.isVideo) Icons.Rounded.Videocam else Icons.Rounded.MusicNote,
+                            contentDescription = if (item.isVideo) "Video" else "Audio",
+                            tint = palette.deepAccent,
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(14.dp))

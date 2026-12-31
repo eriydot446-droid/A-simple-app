@@ -52,6 +52,8 @@ import com.example.ui.HydrogenUiState
 import com.example.ui.components.GlassCapsule
 import com.example.ui.components.SubtleTagChip
 import com.example.ui.theme.LocalHydrogenPalette
+import androidx.compose.material.icons.rounded.Share
+import com.example.data.RoomReverbPreset
 import com.example.ui.theme.TabularTimestampStyle
 import kotlin.math.roundToInt
 
@@ -68,7 +70,9 @@ fun AudioEqualizerSheet(
     onSetBandLevel: (Int, Int) -> Unit,
     onSetBassBoost: (Int) -> Unit,
     onSetLoudnessGain: (Int) -> Unit,
-    onToggleSkipSilence: () -> Unit
+    onToggleSkipSilence: () -> Unit,
+    onSetReverbPreset: (RoomReverbPreset) -> Unit = {},
+    onSetAudioBalance: (Float) -> Unit = {}
 ) {
     val palette = LocalHydrogenPalette.current
     val settings = state.settings
@@ -231,6 +235,59 @@ fun AudioEqualizerSheet(
                 )
             }
 
+            // Room Ambience (PresetReverb)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "ROOM AMBIENCE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.deepAccent
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    RoomReverbPreset.entries.forEach { preset ->
+                        SubtleTagChip(
+                            label = preset.label,
+                            selected = settings.reverbPresetEnum == preset,
+                            onClick = { onSetReverbPreset(preset) },
+                            testTag = "studio_reverb_${preset.name.lowercase()}"
+                        )
+                    }
+                }
+            }
+
+            // Stereo L / R Balance Slider
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val balLabel = when {
+                    kotlin.math.abs(settings.audioBalance) < 0.04f -> "Center"
+                    settings.audioBalance < 0f -> "L ${(kotlin.math.abs(settings.audioBalance) * 100).roundToInt()}%"
+                    else -> "R ${(settings.audioBalance * 100).roundToInt()}%"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "STEREO BALANCE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.deepAccent
+                    )
+                    Text(
+                        text = balLabel,
+                        style = TabularTimestampStyle,
+                        color = palette.inkSecondary
+                    )
+                }
+                Slider(
+                    value = settings.audioBalance,
+                    onValueChange = { onSetAudioBalance(it) },
+                    valueRange = -1f..1f,
+                    colors = sliderColors,
+                    modifier = Modifier.testTag("studio_balance_slider")
+                )
+            }
+
             HorizontalDivider(color = palette.divider.copy(alpha = 0.6f))
 
             // Skip Silence
@@ -279,7 +336,8 @@ fun FullScreenLyricsSheet(
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
     onSetTextSize: (SubtitleSizeOption) -> Unit,
-    onPickLrcFile: () -> Unit
+    onPickLrcFile: () -> Unit,
+    onShareLyricCard: (String) -> Unit = {}
 ) {
     val palette = LocalHydrogenPalette.current
     val listState = rememberLazyListState()
@@ -418,18 +476,36 @@ fun FullScreenLyricsSheet(
                 ) {
                     itemsIndexed(state.lyrics, key = { idx, line -> "fl_${idx}_${line.timestampMs}" }) { idx, line ->
                         val isActive = idx == activeIdx
-                        Text(
-                            text = line.text,
-                            fontSize = (if (isActive) textSize.sp + 3f else textSize.sp).sp,
-                            lineHeight = (if (isActive) textSize.sp + 11f else textSize.sp + 8f).sp,
-                            color = if (isActive) palette.deepAccent else palette.inkMuted,
-                            textAlign = TextAlign.Center,
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(enabled = line.timestampMs >= 0L) { onSeek(line.timestampMs) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = line.text,
+                                fontSize = (if (isActive) textSize.sp + 3f else textSize.sp).sp,
+                                lineHeight = (if (isActive) textSize.sp + 11f else textSize.sp + 8f).sp,
+                                color = if (isActive) palette.deepAccent else palette.inkMuted,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (line.text.isNotBlank()) {
+                                IconButton(
+                                    onClick = { onShareLyricCard(line.text) },
+                                    modifier = Modifier.testTag("share_lyric_line_$idx")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Share lyric card",
+                                        tint = if (isActive) palette.deepAccent else palette.inkMuted.copy(alpha = 0.55f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

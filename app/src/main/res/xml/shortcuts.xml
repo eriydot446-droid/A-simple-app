@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="resume_last"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_resume_short"
+        android:shortcutLongLabel="@string/shortcut_resume_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_RESUME"
+            android:targetPackage="com.aistudio.hydrogen.mqzvkx"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="favorites"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_favorites_short"
+        android:shortcutLongLabel="@string/shortcut_favorites_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_FAVORITES"
+            android:targetPackage="com.aistudio.hydrogen.mqzvkx"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="videos"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_videos_short"
+        android:shortcutLongLabel="@string/shortcut_videos_long">
+        <intent
+            android:action="com.example.action.SHORTCUT_VIDEOS"
+            android:targetPackage="com.aistudio.hydrogen.mqzvkx"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

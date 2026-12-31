@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -28,7 +31,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,20 +126,33 @@ fun GlassCapsule(
     val palette = LocalHydrogenPalette.current
     val useDark = darkCinema || palette.isDark
 
-    val backgroundBrush = fillBrush ?: if (darkCinema) {
-        Brush.linearGradient(colors = listOf(VideoGlassFill, Color(0x8814120F)))
-    } else {
-        Brush.linearGradient(colors = listOf(palette.glassFillTop, palette.glassFillBottom))
+    val backgroundBrush = fillBrush ?: remember(
+        darkCinema,
+        palette.glassFillTop,
+        palette.glassFillBottom
+    ) {
+        if (darkCinema) {
+            Brush.linearGradient(colors = listOf(VideoGlassFill, Color(0x8814120F)))
+        } else {
+            Brush.linearGradient(colors = listOf(palette.glassFillTop, palette.glassFillBottom))
+        }
     }
 
-    val borderBrush = if (darkCinema) {
-        Brush.linearGradient(
-            colors = listOf(VideoGlassBorder, Color(0x1AF5EFE4), VideoGlassBorder.copy(alpha = 0.25f))
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(palette.glassBorderTop, palette.glassBorderMid, palette.glassBorderBottom)
-        )
+    val borderBrush = remember(
+        darkCinema,
+        palette.glassBorderTop,
+        palette.glassBorderMid,
+        palette.glassBorderBottom
+    ) {
+        if (darkCinema) {
+            Brush.linearGradient(
+                colors = listOf(VideoGlassBorder, Color(0x1AF5EFE4), VideoGlassBorder.copy(alpha = 0.25f))
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(palette.glassBorderTop, palette.glassBorderMid, palette.glassBorderBottom)
+            )
+        }
     }
 
     Box(
@@ -148,11 +169,11 @@ fun GlassCapsule(
                 drawContent()
                 // Subtle optical top-rim specular sheen
                 if (size.width > 2f && size.height > 2f) {
-                    val sheenHeight = (size.height * 0.36f).coerceAtMost(42.dp.toPx())
+                    val sheenHeight = (size.height * 0.42f).coerceAtMost(48.dp.toPx())
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = if (useDark) 0.08f else 0.24f),
+                                Color.White.copy(alpha = if (useDark) 0.10f else 0.30f),
                                 Color.Transparent
                             ),
                             startY = 0f,
@@ -161,7 +182,7 @@ fun GlassCapsule(
                     )
                 }
             }
-            .border(width = 1.dp, brush = borderBrush, shape = shape),
+            .border(width = 0.9.dp, brush = borderBrush, shape = shape),
         content = content
     )
 }
@@ -177,20 +198,32 @@ fun GlassCapsuleButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val palette = LocalHydrogenPalette.current
+    val reducedMotion = rememberReducedMotion()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    var sheenTrigger by remember { mutableIntStateOf(0) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+        targetValue = if (pressed && !reducedMotion) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 500f),
         label = "capsule_press"
     )
 
-    val fillBrush = when {
-        isPrimary -> Brush.linearGradient(
-            colors = listOf(palette.highlight, palette.primary, palette.deepAccent)
-        )
-        darkCinema -> Brush.linearGradient(colors = listOf(VideoGlassFill, Color(0x8814120F)))
-        else -> Brush.linearGradient(colors = listOf(palette.glassFillTop, palette.glassFillBottom))
+    val fillBrush = remember(
+        isPrimary,
+        darkCinema,
+        palette.highlight,
+        palette.primary,
+        palette.deepAccent,
+        palette.glassFillTop,
+        palette.glassFillBottom
+    ) {
+        when {
+            isPrimary -> Brush.linearGradient(
+                colors = listOf(palette.highlight, palette.primary, palette.deepAccent)
+            )
+            darkCinema -> Brush.linearGradient(colors = listOf(VideoGlassFill, Color(0x8814120F)))
+            else -> Brush.linearGradient(colors = listOf(palette.glassFillTop, palette.glassFillBottom))
+        }
     }
 
     val borderColor = when {
@@ -200,7 +233,10 @@ fun GlassCapsuleButton(
     }
 
     val finalMod = modifier
-        .scale(scale)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
         .let { if (testTag != null) it.testTag(testTag) else it }
 
     Box(
@@ -213,13 +249,20 @@ fun GlassCapsuleButton(
             )
             .clip(shape)
             .background(fillBrush)
+            .goldSheenSweep(
+                trigger = sheenTrigger,
+                enabled = isPrimary
+            )
             .border(BorderStroke(1.dp, borderColor), shape)
             .heightIn(min = 48.dp)
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(color = if (isPrimary) Color.White else palette.primary),
                 role = Role.Button,
-                onClick = onClick
+                onClick = {
+                    if (isPrimary) sheenTrigger++
+                    onClick()
+                }
             )
             .padding(horizontal = 20.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
@@ -241,31 +284,43 @@ fun GlassIconCapsule(
     testTag: String? = null,
     active: Boolean = false,
     darkCinema: Boolean = false,
-    iconSize: Dp = 20.dp
+    iconSize: Dp = 20.dp,
+    nudgeDirectionX: Float = 0f
 ) {
     val palette = LocalHydrogenPalette.current
+    val reducedMotion = rememberReducedMotion()
+    val scope = rememberCoroutineScope()
     val useDark = darkCinema || palette.isDark
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val nudgeX = remember { Animatable(0f) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+        targetValue = if (pressed && !reducedMotion) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 520f),
         label = "icon_capsule_press"
     )
 
-    val bgColor = when {
-        active && useDark -> palette.primary.copy(alpha = 0.30f)
-        active -> palette.highlight.copy(alpha = 0.34f)
-        darkCinema -> VideoGlassFill
-        else -> palette.glassFillBottom
-    }
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            active && useDark -> palette.primary.copy(alpha = 0.30f)
+            active -> palette.highlight.copy(alpha = 0.34f)
+            darkCinema -> VideoGlassFill
+            else -> palette.glassFillBottom
+        },
+        animationSpec = tween(160),
+        label = "icon_capsule_bg"
+    )
 
-    val tint = when {
-        active && useDark -> palette.highlight
-        active -> palette.deepAccent
-        darkCinema -> VideoIvoryText
-        else -> palette.ink
-    }
+    val tint by animateColorAsState(
+        targetValue = when {
+            active && useDark -> palette.highlight
+            active -> palette.deepAccent
+            darkCinema -> VideoIvoryText
+            else -> palette.ink
+        },
+        animationSpec = tween(160),
+        label = "icon_capsule_tint"
+    )
 
     val borderColor = when {
         active -> palette.primary.copy(alpha = 0.65f)
@@ -274,9 +329,20 @@ fun GlassIconCapsule(
     }
 
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (!reducedMotion && nudgeDirectionX != 0f) {
+                scope.launch {
+                    nudgeX.snapTo(nudgeDirectionX * 6f)
+                    nudgeX.animateTo(0f, spring(dampingRatio = 0.52f, stiffness = 460f))
+                }
+            }
+            onClick()
+        },
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .size(48.dp)
             .let { if (testTag != null) it.testTag(testTag) else it },
         shape = CircleShape,
@@ -290,7 +356,11 @@ fun GlassIconCapsule(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = tint,
-                modifier = Modifier.size(iconSize)
+                modifier = Modifier
+                    .size(iconSize)
+                    .graphicsLayer {
+                        translationX = nudgeX.value.dp.toPx()
+                    }
             )
         }
     }
@@ -309,7 +379,7 @@ fun MediaArtwork(
             artworkPath.isNullOrBlank() -> null
             artworkPath.startsWith("content://") || artworkPath.startsWith("file://") ->
                 android.net.Uri.parse(artworkPath)
-            else -> File(artworkPath).takeIf { it.exists() }
+            else -> File(artworkPath)
         }
     }
     Box(
@@ -347,31 +417,50 @@ fun SubtleTagChip(
 ) {
     val palette = LocalHydrogenPalette.current
     val shape = RoundedCornerShape(50)
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) palette.primary else palette.glassFillBottom,
+        animationSpec = tween(160),
+        label = "chip_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) palette.primary else palette.glassBorderMid,
+        animationSpec = tween(160),
+        label = "chip_border"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) {
+            if (palette.isDark) palette.background else AlabasterCard
+        } else {
+            palette.ink
+        },
+        animationSpec = tween(160),
+        label = "chip_text"
+    )
     Box(
         modifier = modifier
             .let { if (testTag != null) it.testTag(testTag) else it }
             .heightIn(min = 48.dp)
+            .pressSpring(interactionSource, pressedScale = 0.93f)
             .clip(shape)
-            .clickable(role = Role.Tab, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = if (selected) Color.White else palette.primary),
+                role = Role.Tab,
+                onClick = onClick
+            )
             .padding(vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             shape = shape,
-            color = if (selected) palette.primary else palette.glassFillBottom,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (selected) palette.primary else palette.glassBorderMid
-            )
+            color = bgColor,
+            border = BorderStroke(width = 1.dp, color = borderColor)
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) {
-                    if (palette.isDark) palette.background else AlabasterCard
-                } else {
-                    palette.ink
-                },
+                color = textColor,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                 maxLines = 1
             )

@@ -116,20 +116,34 @@ interface PlaylistDao {
     suspend fun nextPosition(playlistId: Long): Int
 }
 
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM media_bookmarks WHERE mediaId = :mediaId ORDER BY positionMs ASC")
+    fun observeForMedia(mediaId: Long): Flow<List<MediaBookmarkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(bookmark: MediaBookmarkEntity): Long
+
+    @Query("DELETE FROM media_bookmarks WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
 @Database(
     entities = [
         MediaItemEntity::class,
         PlayerSettingsEntity::class,
         PlaylistEntity::class,
-        PlaylistTrackCrossRef::class
+        PlaylistTrackCrossRef::class,
+        MediaBookmarkEntity::class
     ],
-    version = 5,
+    version = 9,
     exportSchema = false
 )
 abstract class HydrogenDatabase : RoomDatabase() {
     abstract fun mediaDao(): MediaDao
     abstract fun settingsDao(): SettingsDao
     abstract fun playlistDao(): PlaylistDao
+    abstract fun bookmarkDao(): BookmarkDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -208,6 +222,48 @@ abstract class HydrogenDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE media_items ADD COLUMN isManualImport INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN visualizerColorMode TEXT NOT NULL DEFAULT 'VIOLET'")
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN musicSortMode TEXT NOT NULL DEFAULT 'RECENTLY_ADDED'")
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN videoSortMode TEXT NOT NULL DEFAULT 'RECENTLY_ADDED'")
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN autoResumeOnHeadset INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN hapticsEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN albumArtHaloEnabled INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN audioBalance REAL NOT NULL DEFAULT 0.0")
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN reverbPreset INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS media_bookmarks (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        mediaId INTEGER NOT NULL,
+                        positionMs INTEGER NOT NULL,
+                        label TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        FOREIGN KEY(mediaId) REFERENCES media_items(id) ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_media_bookmarks_mediaId ON media_bookmarks(mediaId)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: HydrogenDatabase? = null
 
@@ -218,7 +274,16 @@ abstract class HydrogenDatabase : RoomDatabase() {
                     HydrogenDatabase::class.java,
                     "hydrogen_media.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
+                    )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

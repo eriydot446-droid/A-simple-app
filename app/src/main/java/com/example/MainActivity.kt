@@ -67,20 +67,25 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.example.data.HydrogenTab
 import com.example.ui.HydrogenViewModel
 import com.example.ui.components.GlassCapsule
+import com.example.ui.components.InnerEdgeBassVisualizer
 import com.example.ui.components.IvoryAtmosphereBackground
 import com.example.ui.components.MagneticDock
 import com.example.ui.components.MagneticNavRail
 import com.example.ui.components.MiniPlayerGlassCapsule
 import com.example.ui.components.OpeningAnimationOverlay
-import com.example.ui.components.bassReactiveEdgeLighting
 import com.example.ui.components.rememberReducedMotion
+import com.example.ui.screens.BookmarksSheet
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ListeningInsightsSheet
 import com.example.ui.screens.MetadataEditDialog
 import com.example.ui.screens.MusicScreen
 import com.example.ui.screens.SettingsSheet
+import com.example.ui.screens.StudioToolsSheet
 import com.example.ui.screens.VideoScreen
 import com.example.ui.theme.HydrogenTheme
 import com.example.ui.theme.LocalHydrogenPalette
@@ -102,17 +107,44 @@ class MainActivity : ComponentActivity() {
                 android.graphics.Color.TRANSPARENT
             )
         )
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
         setContent {
-            val state by hydrogenViewModel.uiState.collectAsStateWithLifecycle()
+            val themeConfig by remember {
+                hydrogenViewModel.uiState
+                    .map { Triple(it.settings.appThemeMode, it.settings.accentTheme, it.settings.hapticsEnabled) }
+                    .distinctUntilChanged()
+            }.collectAsStateWithLifecycle(
+                initialValue = with(hydrogenViewModel.uiState.value.settings) {
+                    Triple(appThemeMode, accentTheme, hapticsEnabled)
+                }
+            )
             HydrogenTheme(
-                themeMode = state.settings.appThemeMode,
-                themeAccent = state.settings.accentTheme
+                themeMode = themeConfig.first,
+                themeAccent = themeConfig.second,
+                hapticsEnabled = themeConfig.third
             ) {
                 HydrogenApp(
                     viewModel = hydrogenViewModel,
                     onEnterPip = ::enterVideoPiP
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            hydrogenViewModel.handleExternalMediaIntent(intent.data!!, intent.type)
+        } else {
+            hydrogenViewModel.handleShortcutAction(intent.action)
         }
     }
 
@@ -266,6 +298,30 @@ fun HydrogenApp(
         }
     }
 
+    val importAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importAudioFiles(uris)
+        }
+    }
+
+    val importM3uLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importPlaylistM3uFromUri(uri)
+        }
+    }
+
+    val exportM3uLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportPlaylistM3uToUri(uri)
+        }
+    }
+
     val requestMediaPermissions: () -> Unit = {
         mediaPermissionLauncher.launch(requiredMediaPermissions())
     }
@@ -349,15 +405,7 @@ fun HydrogenApp(
     val adaptiveAccent = state.artworkAccentArgb?.let { Color(it) } ?: palette.highlight
 
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .bassReactiveEdgeLighting(
-                energy = if (isVideoPlayingNow) 0f else state.bassEnergy,
-                enabled = state.settings.edgeLightingEnabled && state.hasPlayedOpening && !state.isInPipMode,
-                darkCinema = palette.isDark,
-                intensityPreset = state.settings.edgeIntensity,
-                accentColor = adaptiveAccent
-            )
+        modifier = Modifier.fillMaxSize()
     ) {
         val isExpanded = maxWidth >= 840.dp
         val contentBottomPadding = when {
@@ -368,8 +416,8 @@ fun HydrogenApp(
 
         if (!isVideoPlayingNow) {
             IvoryAtmosphereBackground(
-                ambientTint = adaptiveAccent.copy(
-                    alpha = (if (palette.isDark) 0.14f else 0.18f) + (state.bassEnergy * 0.16f).coerceAtMost(0.20f)
+                ambientTint = palette.highlight.copy(
+                    alpha = if (palette.isDark) 0.14f else 0.20f
                 )
             )
         }
@@ -411,6 +459,7 @@ fun HydrogenApp(
                             onRequestPermissions = requestMediaPermissions,
                             onOpenSettings = openAppSettings,
                             onOpenAppPreferences = { viewModel.setShowSettingsSheet(true) },
+                            onOpenInsights = { viewModel.setShowInsightsSheet(true) },
                             onOpenSleepTools = {
                                 viewModel.selectTab(HydrogenTab.MUSIC)
                                 viewModel.setShowQueueSheet(true)
@@ -422,7 +471,9 @@ fun HydrogenApp(
                             onToggleShowAll = viewModel::toggleShowAllHome,
                             onSearchChange = viewModel::updateHomeSearch,
                             permissionPermanentlyDenied = permanentlyDenied,
-                            contentBottomPadding = contentBottomPadding
+                            contentBottomPadding = contentBottomPadding,
+                            positionFlow = viewModel.positionFlow,
+                            bassEnergyFlow = viewModel.bassEnergyFlow
                         )
 
                         HydrogenTab.MUSIC -> MusicScreen(
@@ -476,11 +527,34 @@ fun HydrogenApp(
                             onShowQueueSheet = viewModel::setShowQueueSheet,
                             onShowEqSheet = viewModel::setShowEqSheet,
                             onShowFullLyricsSheet = viewModel::setShowFullLyricsSheet,
-                            onOpenSettings = { viewModel.setShowSettingsSheet(true) },
                             onSelectSmartPlaylist = viewModel::selectSmartPlaylist,
                             onEditMetadata = viewModel::openMetadataEditor,
+                            onOpenStudioTools = viewModel::openStudioTools,
                             onSetSleepFadeOutSec = viewModel::setSleepFadeOutSec,
-                            contentBottomPadding = contentBottomPadding
+                            onImportAudio = {
+                                runCatching {
+                                    importAudioLauncher.launch(arrayOf("audio/*"))
+                                }
+                            },
+                            onMusicSortChange = viewModel::setMusicSortMode,
+                            onAddTracksToPlaylist = viewModel::addTracksToPlaylist,
+                            onRemoveItems = viewModel::removeTracksFromLibrary,
+                            onSetReverbPreset = viewModel::setReverbPreset,
+                            onSetAudioBalance = viewModel::setAudioBalance,
+                            onShowBookmarksSheet = viewModel::setShowBookmarksSheet,
+                            onShareLyricCard = viewModel::shareLyricQuote,
+                            onExportPlaylistM3u = {
+                                val suggested = viewModel.buildActivePlaylistM3u()?.first ?: "playlist.m3u"
+                                runCatching { exportM3uLauncher.launch(suggested) }
+                            },
+                            onImportPlaylistM3u = {
+                                runCatching {
+                                    importM3uLauncher.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "text/*", "application/octet-stream"))
+                                }
+                            },
+                            contentBottomPadding = contentBottomPadding,
+                            positionFlow = viewModel.positionFlow,
+                            bassEnergyFlow = viewModel.bassEnergyFlow
                         )
 
                         HydrogenTab.VIDEO -> VideoScreen(
@@ -535,7 +609,12 @@ fun HydrogenApp(
                             onResetSubtitleOffset = viewModel::resetSubtitleOffset,
                             onSetLoudnessGain = viewModel::setLoudnessGainMb,
                             onEditMetadata = viewModel::openMetadataEditor,
-                            contentBottomPadding = contentBottomPadding
+                            onOpenStudioTools = viewModel::openStudioTools,
+                            onVideoSortChange = viewModel::setVideoSortMode,
+                            onShowBookmarksSheet = viewModel::setShowBookmarksSheet,
+                            contentBottomPadding = contentBottomPadding,
+                            positionFlow = viewModel.positionFlow,
+                            bassEnergyFlow = viewModel.bassEnergyFlow
                         )
                     }
                 }
@@ -561,7 +640,12 @@ fun HydrogenApp(
                                     bassEnergy = state.bassEnergy,
                                     onOpen = viewModel::openActiveMediaPlayer,
                                     onTogglePlay = viewModel::togglePlayPause,
-                                    onNext = viewModel::skipNext
+                                    onNext = viewModel::skipNext,
+                                    onPrevious = viewModel::skipPrevious,
+                                    onDismiss = viewModel::dismissMiniPlayer,
+                                    positionFlow = viewModel.positionFlow,
+                                    durationMs = state.durationMs.coerceAtLeast(active.durationMs),
+                                    bassEnergyFlow = viewModel.bassEnergyFlow
                                 )
                             }
                         }
@@ -585,7 +669,12 @@ fun HydrogenApp(
                                 bassEnergy = state.bassEnergy,
                                 onOpen = viewModel::openActiveMediaPlayer,
                                 onTogglePlay = viewModel::togglePlayPause,
-                                onNext = viewModel::skipNext
+                                onNext = viewModel::skipNext,
+                                onPrevious = viewModel::skipPrevious,
+                                onDismiss = viewModel::dismissMiniPlayer,
+                                positionFlow = viewModel.positionFlow,
+                                durationMs = state.durationMs.coerceAtLeast(active.durationMs),
+                                bassEnergyFlow = viewModel.bassEnergyFlow
                             )
                         }
                     }
@@ -678,8 +767,36 @@ fun HydrogenApp(
                 onToggleAutoPlayNextVideo = viewModel::toggleAutoPlayNextVideo,
                 onToggleBackgroundVideoAudio = viewModel::toggleBackgroundVideoAudio,
                 onToggleSkipSilence = viewModel::toggleSkipSilence,
-                onSetSleepFadeOutSec = viewModel::setSleepFadeOutSec
+                onSetSleepFadeOutSec = viewModel::setSleepFadeOutSec,
+                onSetVisualizerColorMode = viewModel::setVisualizerColorMode,
+                onToggleAutoResumeOnHeadset = viewModel::toggleAutoResumeOnHeadset,
+                onToggleHaptics = viewModel::toggleHapticsEnabled,
+                onToggleAlbumArtHalo = viewModel::toggleAlbumArtHaloEnabled
             )
+        }
+
+        if (state.showInsightsSheet) {
+            ListeningInsightsSheet(
+                state = state,
+                onDismiss = { viewModel.setShowInsightsSheet(false) },
+                onPlayMedia = { item -> viewModel.playMedia(item) }
+            )
+        }
+
+        if (state.showBookmarksSheet) {
+            val active = state.activeMedia
+            if (active != null) {
+                val posNow by viewModel.positionFlow.collectAsStateWithLifecycle()
+                BookmarksSheet(
+                    title = active.title,
+                    currentPositionMs = posNow.coerceAtLeast(state.positionMs),
+                    bookmarks = state.activeBookmarks,
+                    onDismiss = { viewModel.setShowBookmarksSheet(false) },
+                    onAddBookmark = viewModel::addBookmarkAtCurrent,
+                    onJumpTo = viewModel::seekTo,
+                    onDelete = viewModel::deleteBookmark
+                )
+            }
         }
 
         state.editingMetadataItem?.let { editing ->
@@ -695,6 +812,30 @@ fun HydrogenApp(
                 },
                 onDismiss = viewModel::dismissMetadataEditor,
                 onSave = viewModel::saveMetadataEdits
+            )
+        }
+
+        state.studioToolItem?.let { studioItem ->
+            StudioToolsSheet(
+                item = studioItem,
+                waveform = state.studioWaveform,
+                exportState = state.studioExportState,
+                onDismiss = viewModel::dismissStudioTools,
+                onExport = viewModel::startStudioExport,
+                onCancelExport = viewModel::cancelStudioExport,
+                onPlayExportedCopy = viewModel::playStudioExportedCopy
+            )
+        }
+
+        // Strictly-inner bass-reactive visualizer hugging all four rounded display corners
+        if (state.hasPlayedOpening && !state.isInPipMode) {
+            InnerEdgeBassVisualizer(
+                energy = state.bassEnergy,
+                enabled = state.settings.edgeLightingEnabled,
+                intensityPreset = state.settings.edgeIntensity,
+                isPlaying = state.isPlaying,
+                colorMode = state.settings.visualizerColor,
+                energyFlow = viewModel.bassEnergyFlow
             )
         }
 

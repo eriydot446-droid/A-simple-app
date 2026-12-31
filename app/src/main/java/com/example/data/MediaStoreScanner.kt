@@ -54,7 +54,20 @@ object MediaStoreScanner {
         }
 
         val safeMin = minDurationMs.coerceAtLeast(0L)
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} >= $safeMin"
+        val selectionParts = mutableListOf(
+            "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+            "COALESCE(${MediaStore.Audio.Media.IS_RINGTONE}, 0) = 0",
+            "COALESCE(${MediaStore.Audio.Media.IS_NOTIFICATION}, 0) = 0",
+            "COALESCE(${MediaStore.Audio.Media.IS_ALARM}, 0) = 0",
+            "COALESCE(${MediaStore.Audio.Media.IS_PODCAST}, 0) = 0"
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            selectionParts.add("COALESCE(${MediaStore.Audio.Media.IS_AUDIOBOOK}, 0) = 0")
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            selectionParts.add("COALESCE(${MediaStore.Audio.Media.IS_RECORDING}, 0) = 0")
+        }
+        val selection = selectionParts.joinToString(" AND ")
         val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
         val excludedLower = excludedFolders.map { it.lowercase() }.toSet()
 
@@ -69,6 +82,7 @@ object MediaStoreScanner {
                 val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
                 val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+                val isMusicCol = cursor.getColumnIndex(MediaStore.Audio.Media.IS_MUSIC)
                 val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     cursor.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
                 } else -1
@@ -77,14 +91,18 @@ object MediaStoreScanner {
                 } else -1
 
                 while (cursor.moveToNext()) {
+                    if (isMusicCol >= 0 && cursor.getInt(isMusicCol) == 0) continue
+
                     val durationMs = cursor.getLong(durationCol).coerceAtLeast(0L)
                     if (safeMin > 0L && durationMs in 1L until safeMin) continue
 
                     val relPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else ""
+                    val displayNameRaw = cursor.getString(nameCol)?.trim().orEmpty()
                     val folder = (if (bucketCol >= 0) cursor.getString(bucketCol)?.trim().orEmpty() else "")
                         .ifEmpty { relPath.trimEnd('/').substringAfterLast('/').ifEmpty { "Music" } }
 
                     if (isExcludedFolder(folder, relPath, excludedLower)) continue
+                    if (isNonMusicAudio(folder, relPath, displayNameRaw)) continue
 
                     val id = cursor.getLong(idCol)
                     val contentUri = ContentUris.withAppendedId(
@@ -92,7 +110,7 @@ object MediaStoreScanner {
                         id
                     )
                     val rawTitle = cursor.getString(titleCol)?.trim().orEmpty()
-                    val displayName = cursor.getString(nameCol)?.trim().orEmpty()
+                    val displayName = displayNameRaw
                     val rawArtist = cursor.getString(artistCol)?.trim().orEmpty()
                     val rawAlbum = cursor.getString(albumCol)?.trim().orEmpty()
                     val albumId = cursor.getLong(albumIdCol)
@@ -238,6 +256,78 @@ object MediaStoreScanner {
         val f = folderName.lowercase()
         val rel = relativePath.lowercase()
         return excludedLower.any { ex -> f == ex || rel.contains("/$ex/") || rel.startsWith("$ex/") }
+    }
+
+    private val NON_MUSIC_FOLDER_TOKENS = setOf(
+        "recordings",
+        "recording",
+        "call recordings",
+        "call_recordings",
+        "callrecording",
+        "call records",
+        "voice recorder",
+        "voicerecorder",
+        "voice memos",
+        "voicememos",
+        "sound_recorder",
+        "sound recorder",
+        "soundrecorder",
+        "dictaphone",
+        "audio notes",
+        "notifications",
+        "notification",
+        "ringtones",
+        "ringtone",
+        "alarms",
+        "alarm",
+        "whatsapp audio",
+        "whatsapp voice notes",
+        "telegram audio",
+        "telegram voice",
+        "viber",
+        "signal",
+        "podcasts",
+        "podcast",
+        "audiobooks",
+        "audiobook"
+    )
+
+    private val NON_MUSIC_PATH_SUBSTRINGS = listOf(
+        "media/audio/notifications",
+        "media/audio/ringtones",
+        "media/audio/alarms",
+        "media/audio/ui",
+        "miui/sound_recorder",
+        "whatsapp/media/whatsapp voice notes",
+        "whatsapp/media/whatsapp audio",
+        "android/media/com.whatsapp",
+        "telegram/telegram audio",
+        "record/call",
+        "recordings/call",
+        "recordings/voice"
+    )
+
+    internal fun isNonMusicAudio(folderName: String, relativePath: String, displayName: String): Boolean {
+        val folderLower = folderName.trim().lowercase()
+        val relLower = relativePath.trim().lowercase().replace('\\', '/')
+        val fileLower = displayName.trim().lowercase()
+
+        if (folderLower in NON_MUSIC_FOLDER_TOKENS) return true
+        val segments = relLower.split('/').filter { it.isNotEmpty() }
+        if (segments.any { it in NON_MUSIC_FOLDER_TOKENS }) return true
+        if (NON_MUSIC_PATH_SUBSTRINGS.any { relLower.contains(it) }) return true
+
+        // Messaging voice note & call recorder filename patterns
+        if (fileLower.startsWith("ptt-") || fileLower.startsWith("call_rec") || fileLower.startsWith("callrec")) {
+            return true
+        }
+        if (fileLower.startsWith("aud-") && fileLower.contains("-wa")) {
+            return true
+        }
+        if (fileLower.startsWith("voice_memo") || fileLower.startsWith("recording_")) {
+            return true
+        }
+        return false
     }
 
     /**

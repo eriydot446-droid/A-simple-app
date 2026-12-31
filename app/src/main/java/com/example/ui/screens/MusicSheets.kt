@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -29,13 +32,22 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -51,6 +63,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -67,14 +80,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.EqPreset
+import com.example.data.LibrarySortMode
 import com.example.data.MediaItemEntity
 import com.example.data.MusicBrowseMode
 import com.example.data.PlaylistSummary
@@ -83,7 +106,9 @@ import com.example.data.SmartPlaylistKind
 import com.example.ui.HydrogenUiState
 import com.example.ui.components.GlassIconCapsule
 import com.example.ui.components.MediaArtwork
+import com.example.ui.components.NowPlayingBars
 import com.example.ui.components.SubtleTagChip
+import com.example.ui.components.pressSpring
 import com.example.ui.formatCountdown
 import com.example.ui.formatDuration
 import com.example.ui.theme.LocalHydrogenPalette
@@ -106,6 +131,7 @@ fun MusicLibrarySheet(
     onSelectPlaylist: (Long?) -> Unit,
     onSelectSmartPlaylist: (SmartPlaylistKind?) -> Unit = {},
     onEditMetadata: (MediaItemEntity) -> Unit = {},
+    onOpenStudioTools: (MediaItemEntity) -> Unit = {},
     onCreatePlaylist: (String) -> Unit,
     onRenamePlaylist: (Long, String) -> Unit,
     onDeletePlaylist: (Long) -> Unit,
@@ -114,12 +140,29 @@ fun MusicLibrarySheet(
     onPlayMedia: (MediaItemEntity, List<MediaItemEntity>) -> Unit,
     onPlayNext: (MediaItemEntity) -> Unit,
     onToggleFavorite: (MediaItemEntity) -> Unit,
-    onRemoveItem: (MediaItemEntity) -> Unit
+    onRemoveItem: (MediaItemEntity) -> Unit,
+    onImportAudio: () -> Unit = {},
+    onSortChange: (LibrarySortMode) -> Unit = {},
+    onAddTracksToPlaylist: (Long, List<MediaItemEntity>) -> Unit = { _, _ -> },
+    onRemoveItems: (List<MediaItemEntity>) -> Unit = {},
+    onExportPlaylistM3u: () -> Unit = {},
+    onImportPlaylistM3u: () -> Unit = {}
 ) {
     val palette = LocalHydrogenPalette.current
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<PlaylistSummary?>(null) }
-    var addToPlaylistTrack by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var addToPlaylistTargets by remember { mutableStateOf<List<MediaItemEntity>?>(null) }
+    var isMultiSelect by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showBulkRemoveConfirm by remember { mutableStateOf(false) }
+    val visibleTracks = state.filteredAudioItems
+    val showTrackList = !(state.musicBrowseMode == MusicBrowseMode.PLAYLISTS &&
+        state.activePlaylistId == null &&
+        state.activeSmartPlaylist == null) &&
+        !((state.musicBrowseMode == MusicBrowseMode.ARTISTS ||
+            state.musicBrowseMode == MusicBrowseMode.ALBUMS ||
+            state.musicBrowseMode == MusicBrowseMode.FOLDERS) && state.selectedMusicGroup == null)
+    val inCustomPlaylist = state.musicBrowseMode == MusicBrowseMode.PLAYLISTS && state.activePlaylistId != null
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -162,7 +205,8 @@ fun MusicLibrarySheet(
                             )
                         }
                     }
-                    val headerText = when {
+                val headerText = when {
+                        isMultiSelect -> if (selectedIds.isEmpty()) "Select tracks" else "${selectedIds.size} selected"
                         state.musicBrowseMode == MusicBrowseMode.PLAYLISTS && state.activeSmartPlaylist != null ->
                             state.activeSmartPlaylist.label
                         state.musicBrowseMode == MusicBrowseMode.PLAYLISTS && state.activePlaylistId != null ->
@@ -179,23 +223,66 @@ fun MusicLibrarySheet(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.musicBrowseMode == MusicBrowseMode.PLAYLISTS &&
-                        state.activePlaylistId == null &&
-                        state.activeSmartPlaylist == null
-                    ) {
+                    if (isMultiSelect) {
                         GlassIconCapsule(
-                            icon = Icons.Rounded.Add,
-                            contentDescription = "New playlist",
-                            onClick = { showCreatePlaylistDialog = true },
-                            testTag = "music_new_playlist_button"
+                            icon = Icons.Rounded.Close,
+                            contentDescription = "Exit selection",
+                            onClick = {
+                                isMultiSelect = false
+                                selectedIds = emptySet()
+                            },
+                            testTag = "music_multiselect_close"
+                        )
+                    } else {
+                        if (state.musicBrowseMode == MusicBrowseMode.PLAYLISTS &&
+                            state.activePlaylistId == null &&
+                            state.activeSmartPlaylist == null
+                        ) {
+                            GlassIconCapsule(
+                                icon = Icons.Rounded.FileDownload,
+                                contentDescription = "Import .m3u playlist",
+                                onClick = onImportPlaylistM3u,
+                                testTag = "music_import_m3u_button"
+                            )
+                            GlassIconCapsule(
+                                icon = Icons.Rounded.Add,
+                                contentDescription = "New playlist",
+                                onClick = { showCreatePlaylistDialog = true },
+                                testTag = "music_new_playlist_button"
+                            )
+                        }
+                        if (inCustomPlaylist) {
+                            GlassIconCapsule(
+                                icon = Icons.Rounded.FileUpload,
+                                contentDescription = "Export .m3u playlist",
+                                onClick = onExportPlaylistM3u,
+                                testTag = "music_export_m3u_button"
+                            )
+                        }
+                        if (showTrackList && visibleTracks.isNotEmpty()) {
+                            GlassIconCapsule(
+                                icon = Icons.Rounded.Checklist,
+                                contentDescription = stringResource(R.string.select_tracks),
+                                onClick = {
+                                    isMultiSelect = true
+                                    selectedIds = emptySet()
+                                },
+                                testTag = "music_multiselect_toggle"
+                            )
+                        }
+                        GlassIconCapsule(
+                            icon = Icons.Rounded.LibraryAdd,
+                            contentDescription = stringResource(R.string.import_audio),
+                            onClick = onImportAudio,
+                            testTag = "music_import_audio_button"
+                        )
+                        GlassIconCapsule(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = stringResource(R.string.rescan_library),
+                            onClick = { if (state.hasAudioPermission) onRescan() else onRequestPermissions() },
+                            testTag = "music_sheet_rescan_button"
                         )
                     }
-                    GlassIconCapsule(
-                        icon = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.rescan_library),
-                        onClick = { if (state.hasAudioPermission) onRescan() else onRequestPermissions() },
-                        testTag = "music_sheet_rescan_button"
-                    )
                 }
             }
 
@@ -239,9 +326,29 @@ fun MusicLibrarySheet(
                     SubtleTagChip(
                         label = label,
                         selected = state.musicBrowseMode == mode,
-                        onClick = { onBrowseModeChange(mode) },
+                        onClick = {
+                            isMultiSelect = false
+                            selectedIds = emptySet()
+                            onBrowseModeChange(mode)
+                        },
                         testTag = "music_browse_${mode.name.lowercase()}"
                     )
+                }
+            }
+
+            if (!inCustomPlaylist && !(state.musicBrowseMode == MusicBrowseMode.PLAYLISTS &&
+                    state.activePlaylistId == null &&
+                    state.activeSmartPlaylist == null)
+            ) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(LibrarySortMode.entries, key = { "msort_${it.name}" }) { mode ->
+                        SubtleTagChip(
+                            label = mode.label,
+                            selected = state.settings.musicSort == mode,
+                            onClick = { onSortChange(mode) },
+                            testTag = "music_sort_${mode.name.lowercase()}"
+                        )
+                    }
                 }
             }
 
@@ -369,8 +476,10 @@ fun MusicLibrarySheet(
 
                 state.filteredAudioItems.isEmpty() -> {
                     EmptySheetMessage(
-                        if (state.audioItems.isEmpty()) "No local audio found yet."
-                        else "No tracks match this view."
+                        text = if (state.audioItems.isEmpty()) "No local audio found yet."
+                        else "No tracks match this view.",
+                        actionLabel = if (state.audioItems.isEmpty()) stringResource(R.string.import_audio) else null,
+                        onAction = if (state.audioItems.isEmpty()) onImportAudio else null
                     )
                 }
 
@@ -380,21 +489,108 @@ fun MusicLibrarySheet(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(state.filteredAudioItems, key = { it.id }) { track ->
+                        items(visibleTracks, key = { it.id }) { track ->
+                            val isSelected = track.id in selectedIds
                             AudioTrackRichRow(
                                 track = track,
                                 isActive = state.activeMedia?.id == track.id,
-                                inPlaylist = state.musicBrowseMode == MusicBrowseMode.PLAYLISTS && state.activePlaylistId != null,
-                                onPlay = { onPlayMedia(track, state.filteredAudioItems) },
+                                isPlaying = state.activeMedia?.id == track.id && state.isPlaying,
+                                inPlaylist = inCustomPlaylist,
+                                isMultiSelect = isMultiSelect,
+                                isSelected = isSelected,
+                                onToggleSelect = {
+                                    selectedIds = if (isSelected) selectedIds - track.id else selectedIds + track.id
+                                },
+                                onLongPress = {
+                                    if (!isMultiSelect) {
+                                        isMultiSelect = true
+                                        selectedIds = setOf(track.id)
+                                    }
+                                },
+                                onPlay = { onPlayMedia(track, visibleTracks) },
                                 onPlayNext = { onPlayNext(track) },
                                 onToggleFavorite = { onToggleFavorite(track) },
-                                onAddToPlaylist = { addToPlaylistTrack = track },
+                                onAddToPlaylist = { addToPlaylistTargets = listOf(track) },
                                 onRemoveFromPlaylist = {
                                     state.activePlaylistId?.let { pid -> onRemoveTrackFromPlaylist(pid, track.id) }
                                 },
                                 onEditMetadata = { onEditMetadata(track) },
+                                onOpenStudioTools = { onOpenStudioTools(track) },
                                 onRemove = { onRemoveItem(track) }
                             )
+                        }
+                    }
+
+                    if (isMultiSelect) {
+                        val allSelected = visibleTracks.isNotEmpty() && selectedIds.containsAll(visibleTracks.map { it.id })
+                        Surface(
+                            color = palette.card,
+                            shape = RoundedCornerShape(22.dp),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp)
+                                .testTag("music_multiselect_bar")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        selectedIds = if (allSelected) emptySet()
+                                        else visibleTracks.map { it.id }.toSet()
+                                    },
+                                    modifier = Modifier.testTag("music_multiselect_select_all")
+                                ) {
+                                    Text(
+                                        text = if (allSelected) "Clear" else "Select all",
+                                        color = palette.ink,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    TextButton(
+                                        enabled = selectedIds.isNotEmpty(),
+                                        onClick = {
+                                            addToPlaylistTargets = visibleTracks.filter { it.id in selectedIds }
+                                        },
+                                        modifier = Modifier.testTag("music_multiselect_add_playlist")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                            contentDescription = "Add selected to playlist",
+                                            tint = if (selectedIds.isNotEmpty()) palette.deepAccent else palette.inkMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Playlist",
+                                            color = if (selectedIds.isNotEmpty()) palette.deepAccent else palette.inkMuted
+                                        )
+                                    }
+                                    TextButton(
+                                        enabled = selectedIds.isNotEmpty(),
+                                        onClick = { showBulkRemoveConfirm = true },
+                                        modifier = Modifier.testTag("music_multiselect_remove")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove selected",
+                                            tint = if (selectedIds.isNotEmpty()) palette.ink else palette.inkMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Remove",
+                                            color = if (selectedIds.isNotEmpty()) palette.ink else palette.inkMuted
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -426,11 +622,62 @@ fun MusicLibrarySheet(
         )
     }
 
-    addToPlaylistTrack?.let { track ->
+    if (showBulkRemoveConfirm) {
+        val selectedTracks = visibleTracks.filter { it.id in selectedIds }
         AlertDialog(
-            onDismissRequest = { addToPlaylistTrack = null },
+            onDismissRequest = { showBulkRemoveConfirm = false },
             containerColor = palette.card,
-            title = { Text("Add to Playlist", color = palette.ink) },
+            title = {
+                Text(
+                    text = if (inCustomPlaylist) "Remove from playlist?" else "Hide from library?",
+                    color = palette.ink
+                )
+            },
+            text = {
+                Text(
+                    text = if (selectedTracks.size == 1) "Remove 1 selected track?"
+                    else "Remove ${selectedTracks.size} selected tracks?",
+                    color = palette.inkMuted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (inCustomPlaylist) {
+                            val pid = state.activePlaylistId
+                            if (pid != null) {
+                                selectedTracks.forEach { onRemoveTrackFromPlaylist(pid, it.id) }
+                            }
+                        } else {
+                            onRemoveItems(selectedTracks)
+                        }
+                        showBulkRemoveConfirm = false
+                        isMultiSelect = false
+                        selectedIds = emptySet()
+                    },
+                    modifier = Modifier.testTag("music_bulk_remove_confirm")
+                ) {
+                    Text(stringResource(R.string.remove), color = palette.deepAccent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkRemoveConfirm = false }) {
+                    Text("Cancel", color = palette.inkMuted)
+                }
+            }
+        )
+    }
+
+    addToPlaylistTargets?.let { targets ->
+        AlertDialog(
+            onDismissRequest = { addToPlaylistTargets = null },
+            containerColor = palette.card,
+            title = {
+                Text(
+                    text = if (targets.size > 1) "Add ${targets.size} tracks to Playlist" else "Add to Playlist",
+                    color = palette.ink
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (state.playlists.isEmpty()) {
@@ -442,8 +689,16 @@ fun MusicLibrarySheet(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        onAddTrackToPlaylist(pl.playlist.id, track)
-                                        addToPlaylistTrack = null
+                                        if (targets.size == 1) {
+                                            onAddTrackToPlaylist(pl.playlist.id, targets.first())
+                                        } else {
+                                            onAddTracksToPlaylist(pl.playlist.id, targets)
+                                        }
+                                        addToPlaylistTargets = null
+                                        if (isMultiSelect) {
+                                            isMultiSelect = false
+                                            selectedIds = emptySet()
+                                        }
                                     }
                                     .padding(vertical = 10.dp, horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -459,13 +714,13 @@ fun MusicLibrarySheet(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        addToPlaylistTrack = null
+                        addToPlaylistTargets = null
                         showCreatePlaylistDialog = true
                     }
                 ) { Text("New Playlist", color = palette.deepAccent) }
             },
             dismissButton = {
-                TextButton(onClick = { addToPlaylistTrack = null }) {
+                TextButton(onClick = { addToPlaylistTargets = null }) {
                     Text("Close", color = palette.inkMuted)
                 }
             }
@@ -487,7 +742,9 @@ fun QueueAndToolsSheet(
     onRemoveFromQueue: (MediaItemEntity) -> Unit,
     onClearQueue: () -> Unit = {},
     onSaveQueueAsPlaylist: (String) -> Unit = {},
-    onEditMetadata: (MediaItemEntity) -> Unit = {}
+    onEditMetadata: (MediaItemEntity) -> Unit = {},
+    onOpenStudioTools: (MediaItemEntity) -> Unit = {},
+    onOpenStudioEq: () -> Unit = {}
 ) {
     val palette = LocalHydrogenPalette.current
     val density = LocalDensity.current
@@ -595,7 +852,30 @@ fun QueueAndToolsSheet(
                 }
             }
 
-            Text("EQUALIZER", style = MaterialTheme.typography.labelSmall, color = palette.deepAccent)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("EQUALIZER", style = MaterialTheme.typography.labelSmall, color = palette.deepAccent)
+                TextButton(
+                    onClick = onOpenStudioEq,
+                    modifier = Modifier.testTag("queue_studio_eq_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = palette.deepAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.studio_eq),
+                        color = palette.deepAccent,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(EqPreset.entries, key = { it.name }) { preset ->
                     SubtleTagChip(
@@ -616,6 +896,17 @@ fun QueueAndToolsSheet(
                 if (queueList.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                         state.activeMedia?.takeIf { !it.isVideo }?.let { active ->
+                            IconButton(
+                                onClick = { onOpenStudioTools(active) },
+                                modifier = Modifier.testTag("queue_studio_tools_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCut,
+                                    contentDescription = stringResource(R.string.studio_tools),
+                                    tint = palette.deepAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             IconButton(
                                 onClick = { onEditMetadata(active) },
                                 modifier = Modifier.testTag("queue_edit_active_button")
@@ -718,12 +1009,30 @@ fun QueueAndToolsSheet(
                                     )
                                 }
                             }
-                            MediaArtwork(
-                                artworkPath = item.artworkPath,
-                                contentDescription = item.title,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.size(42.dp)
-                            )
+                            Box(modifier = Modifier.size(42.dp)) {
+                                MediaArtwork(
+                                    artworkPath = item.artworkPath,
+                                    contentDescription = item.title,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (isActive) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.42f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        NowPlayingBars(
+                                            isPlaying = state.isPlaying,
+                                            color = palette.highlight,
+                                            barWidth = 2.5.dp,
+                                            maxBarHeight = 12.dp
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -839,121 +1148,274 @@ private fun PlaylistRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AudioTrackRichRow(
     track: MediaItemEntity,
     isActive: Boolean,
+    isPlaying: Boolean = false,
     inPlaylist: Boolean,
+    isMultiSelect: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onLongPress: () -> Unit = {},
     onPlay: () -> Unit,
     onPlayNext: () -> Unit,
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onRemoveFromPlaylist: () -> Unit,
     onEditMetadata: () -> Unit = {},
+    onOpenStudioTools: () -> Unit = {},
     onRemove: () -> Unit
 ) {
     val palette = LocalHydrogenPalette.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     var menuExpanded by remember { mutableStateOf(false) }
+    val rowInteraction = remember { MutableInteractionSource() }
+    val favInteraction = remember { MutableInteractionSource() }
+    val swipeOffsetX = remember { Animatable(0f) }
+    val thresholdPx = with(LocalDensity.current) { 68.dp.toPx() }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .clickable(onClick = onPlay)
-                .padding(vertical = 6.dp, horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            MediaArtwork(
-                artworkPath = track.artworkPath,
-                contentDescription = track.title,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.size(48.dp)
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (isActive) palette.deepAccent else palette.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${track.artist} · ${formatDuration(track.durationMs)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = "Favorite",
-                    tint = if (track.isFavorite) palette.deepAccent else palette.inkMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Track options",
-                        tint = palette.inkMuted,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    containerColor = palette.card
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Play Next", color = palette.ink) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null, tint = palette.deepAccent) },
-                        onClick = {
-                            menuExpanded = false
-                            onPlayNext()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Add to Playlist", color = palette.ink) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, tint = palette.deepAccent) },
-                        onClick = {
-                            menuExpanded = false
-                            onAddToPlaylist()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.edit_details), color = palette.ink) },
-                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = palette.deepAccent) },
-                        onClick = {
-                            menuExpanded = false
-                            onEditMetadata()
-                        }
-                    )
-                    if (inPlaylist) {
-                        DropdownMenuItem(
-                            text = { Text("Remove from Playlist", color = palette.ink) },
-                            leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = palette.inkMuted) },
-                            onClick = {
-                                menuExpanded = false
-                                onRemoveFromPlaylist()
-                            }
+            if (!isMultiSelect && abs(swipeOffsetX.value) > 6f) {
+                val isRight = swipeOffsetX.value > 0f
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            if (isRight) palette.primary.copy(alpha = 0.16f)
+                            else palette.deepAccent.copy(alpha = 0.16f)
                         )
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.remove_from_library), color = palette.ink) },
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = palette.inkMuted) },
-                            onClick = {
-                                menuExpanded = false
-                                onRemove()
-                            }
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = if (isRight) Alignment.CenterStart else Alignment.CenterEnd
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isRight) Icons.AutoMirrored.Rounded.PlaylistPlay
+                            else if (track.isFavorite) Icons.Outlined.FavoriteBorder
+                            else Icons.Rounded.Favorite,
+                            contentDescription = null,
+                            tint = palette.deepAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isRight) "Play Next" else if (track.isFavorite) "Unfavorite" else "Favorite",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.deepAccent
                         )
                     }
                 }
             }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        translationX = if (isMultiSelect) 0f else swipeOffsetX.value
+                    }
+                    .then(
+                        if (!isMultiSelect) {
+                            Modifier.pointerInput(track.id) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        val delta = swipeOffsetX.value
+                                        if (delta >= thresholdPx) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onPlayNext()
+                                        } else if (delta <= -thresholdPx) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleFavorite()
+                                        }
+                                        scope.launch {
+                                            swipeOffsetX.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 400f)
+                                            )
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        scope.launch {
+                                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 400f))
+                                        }
+                                    },
+                                    onHorizontalDrag = { _, dragAmount ->
+                                        scope.launch {
+                                            val maxDrag = thresholdPx * 1.45f
+                                            swipeOffsetX.snapTo((swipeOffsetX.value + dragAmount).coerceIn(-maxDrag, maxDrag))
+                                        }
+                                    }
+                                )
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .pressSpring(rowInteraction, pressedScale = 0.98f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        if (isMultiSelect && isSelected) palette.highlight.copy(alpha = if (palette.isDark) 0.18f else 0.24f)
+                        else palette.background
+                    )
+                    .combinedClickable(
+                        interactionSource = rowInteraction,
+                        indication = ripple(color = palette.primary.copy(alpha = 0.30f)),
+                        onClick = { if (isMultiSelect) onToggleSelect() else onPlay() },
+                        onLongClick = onLongPress
+                    )
+                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isMultiSelect) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                        tint = if (isSelected) palette.deepAccent else palette.inkMuted,
+                        modifier = Modifier
+                            .padding(start = 4.dp, end = 8.dp)
+                            .size(22.dp)
+                    )
+                }
+                Box(modifier = Modifier.size(48.dp)) {
+                    MediaArtwork(
+                        artworkPath = track.artworkPath,
+                        contentDescription = track.title,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.42f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            NowPlayingBars(
+                                isPlaying = isPlaying,
+                                color = palette.highlight
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (isActive) palette.deepAccent else palette.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${track.artist} · ${formatDuration(track.durationMs)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!isMultiSelect) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleFavorite()
+                        },
+                        interactionSource = favInteraction,
+                        modifier = Modifier.pressSpring(favInteraction, pressedScale = 0.84f)
+                    ) {
+                        Icon(
+                            imageVector = if (track.isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            tint = if (track.isFavorite) palette.deepAccent else palette.inkMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Track options",
+                            tint = palette.inkMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = palette.card
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Play Next", color = palette.ink) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, contentDescription = null, tint = palette.deepAccent) },
+                            onClick = {
+                                menuExpanded = false
+                                onPlayNext()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to Playlist", color = palette.ink) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, tint = palette.deepAccent) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToPlaylist()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.edit_details), color = palette.ink) },
+                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = palette.deepAccent) },
+                            onClick = {
+                                menuExpanded = false
+                                onEditMetadata()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.studio_tools), color = palette.ink) },
+                            leadingIcon = { Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = palette.deepAccent) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenStudioTools()
+                            }
+                        )
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        DropdownMenuItem(
+                            text = { Text("Share", color = palette.ink) },
+                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = palette.deepAccent) },
+                            onClick = {
+                                menuExpanded = false
+                                com.example.util.ShareHelper.shareMediaItem(ctx, track)
+                            }
+                        )
+                        if (inPlaylist) {
+                            DropdownMenuItem(
+                                text = { Text("Remove from Playlist", color = palette.ink) },
+                                leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = palette.inkMuted) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemoveFromPlaylist()
+                                }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.remove_from_library), color = palette.ink) },
+                                leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = palette.inkMuted) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onRemove()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
         }
         HorizontalDivider(
             color = palette.divider.copy(alpha = 0.45f),
@@ -1050,18 +1512,38 @@ private fun SmartPlaylistRow(
 }
 
 @Composable
-private fun EmptySheetMessage(text: String) {
+private fun EmptySheetMessage(
+    text: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
     val palette = LocalHydrogenPalette.current
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 48.dp),
-        contentAlignment = Alignment.Center
+            .padding(vertical = 44.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodyLarge,
             color = palette.inkMuted
         )
+        if (actionLabel != null && onAction != null) {
+            TextButton(
+                onClick = onAction,
+                modifier = Modifier.testTag("music_sheet_empty_import_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LibraryAdd,
+                    contentDescription = null,
+                    tint = palette.deepAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = actionLabel, color = palette.deepAccent, style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }

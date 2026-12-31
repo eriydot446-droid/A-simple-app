@@ -8,6 +8,10 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.example.data.AppThemeMode
 import com.example.data.ThemeAccent
@@ -19,10 +23,15 @@ private val HydrogenShapes = Shapes(
     extraLarge = RoundedCornerShape(36.dp)
 )
 
+private val NoOpHapticFeedback = object : HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+}
+
 @Composable
 fun HydrogenTheme(
     themeMode: AppThemeMode = AppThemeMode.IVORY,
     themeAccent: ThemeAccent = ThemeAccent.CHAMPAGNE,
+    hapticsEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val useDark = when (themeMode) {
@@ -83,7 +92,15 @@ fun HydrogenTheme(
         )
     }
 
-    CompositionLocalProvider(LocalHydrogenPalette provides palette) {
+    val systemHaptics = LocalHapticFeedback.current
+    val effectiveHaptics = remember(hapticsEnabled, systemHaptics) {
+        if (hapticsEnabled) systemHaptics else NoOpHapticFeedback
+    }
+
+    CompositionLocalProvider(
+        LocalHydrogenPalette provides palette,
+        LocalHapticFeedback provides effectiveHaptics
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = Typography,
