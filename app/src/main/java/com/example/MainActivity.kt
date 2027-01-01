@@ -130,7 +130,8 @@ class MainActivity : ComponentActivity() {
                             it.settings.hapticsEnabled,
                             it.artworkAccentArgb,
                             it.settings.customAccentArgb,
-                            it.settings.matchAlbumArtColor
+                            it.settings.matchAlbumArtColor,
+                            it.settings.litePerformanceMode
                         )
                     }
                     .distinctUntilChanged()
@@ -142,7 +143,8 @@ class MainActivity : ComponentActivity() {
                         settings.hapticsEnabled,
                         artworkAccentArgb,
                         settings.customAccentArgb,
-                        settings.matchAlbumArtColor
+                        settings.matchAlbumArtColor,
+                        settings.litePerformanceMode
                     )
                 }
             )
@@ -152,7 +154,8 @@ class MainActivity : ComponentActivity() {
                 hapticsEnabled = themeConfig[2] as Boolean,
                 dynamicAccentArgb = themeConfig[3] as Int?,
                 customAccentArgb = themeConfig[4] as Int?,
-                matchAlbumArt = themeConfig[5] as Boolean
+                matchAlbumArt = themeConfig[5] as Boolean,
+                litePerformanceMode = themeConfig[6] as Boolean
             ) {
                 HydrogenApp(
                     viewModel = hydrogenViewModel,
@@ -865,7 +868,8 @@ fun HydrogenApp(
                 onToggleHaptics = viewModel::toggleHapticsEnabled,
                 onToggleAlbumArtHalo = viewModel::toggleAlbumArtHaloEnabled,
                 onSetCustomAccentArgb = viewModel::setCustomAccentArgb,
-                onToggleMatchAlbumArtColor = viewModel::toggleMatchAlbumArtColor
+                onToggleMatchAlbumArtColor = viewModel::toggleMatchAlbumArtColor,
+                onToggleLitePerformanceMode = viewModel::toggleLitePerformanceMode
             )
         }
 

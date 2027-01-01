@@ -619,6 +619,7 @@ fun InnerEdgeBassVisualizer(
 ) {
     val palette = LocalHydrogenPalette.current
     val reducedMotion = rememberReducedMotion()
+    val litePerf = com.example.ui.theme.LocalLitePerformance.current
 
     val liveEnergy = if (energyFlow != null) {
         val observed by energyFlow.collectAsStateWithLifecycle()
@@ -644,7 +645,7 @@ fun InnerEdgeBassVisualizer(
     )
 
     val phaseState = rememberAnimatedWavePhase(
-        active = enabled && isPlaying && !reducedMotion,
+        active = enabled && isPlaying && !reducedMotion && !litePerf,
         durationMs = 6400,
         label = "horizon_dual_pulse_phase"
     )
@@ -654,12 +655,13 @@ fun InnerEdgeBassVisualizer(
         drawHorizonDualPulse(
             energy = smoothEnergy,
             intensityPreset = intensityPreset,
-            phaseRad = if (reducedMotion) 0f else phaseState.value,
+            phaseRad = if (reducedMotion || litePerf) 0f else phaseState.value,
             deepColor = palette.deepAccent,
             primaryColor = palette.primary,
             highlightColor = palette.highlight,
             isDark = palette.isDark,
-            isPlaying = isPlaying
+            isPlaying = isPlaying,
+            liteMode = litePerf
         )
     }
 }
@@ -697,48 +699,52 @@ private fun DrawScope.drawHorizonDualPulse(
     primaryColor: Color,
     highlightColor: Color,
     isDark: Boolean,
-    isPlaying: Boolean
+    isPlaying: Boolean,
+    liteMode: Boolean = false
 ) {
     val w = size.width
     val h = size.height
     if (w <= 4f || h <= 4f) return
 
-    val scaled = (energy * intensityPreset.multiplier).coerceIn(0f, 1.4f)
-    // Gentle resting ambient presence while playing; melts away smoothly when paused/silent
-    val quietBreath = if (isPlaying) 0.16f + 0.06f * sin(phaseRad) else 0f
-    val pulseStrength = (quietBreath + scaled * 0.84f).coerceIn(0f, 1.35f)
+    val scaled = (energy * intensityPreset.multiplier).coerceIn(0f, 1.45f)
+    // Strong resting ambient presence while playing so the glow is unmistakably visible
+    val quietBreath = if (isPlaying) 0.42f + 0.08f * sin(phaseRad) else 0.14f
+    val pulseStrength = (quietBreath + scaled * 0.88f).coerceIn(0f, 1.40f)
     if (pulseStrength <= 0.01f) return
 
     // Soft vertical drift so the two side horizons feel alive and liquid without distracting
     val leftCenterY = h * (0.50f + 0.055f * sin(phaseRad))
     val rightCenterY = h * (0.50f - 0.055f * sin(phaseRad + 0.7f))
 
-    val spreadX = (w * (0.28f + scaled * 0.16f)).coerceAtMost(w * 0.48f)
-    val spreadY = (h * (0.34f + scaled * 0.14f)).coerceAtMost(h * 0.56f)
-    val baseAlpha = (if (isDark) 0.24f else 0.19f) * pulseStrength.coerceIn(0f, 1.3f)
+    val spreadX = (w * (0.34f + scaled * 0.16f)).coerceAtMost(w * 0.54f)
+    val spreadY = (h * (0.38f + scaled * 0.14f)).coerceAtMost(h * 0.58f)
+    val baseAlpha = (if (isDark) 0.62f else 0.56f) * pulseStrength.coerceIn(0f, 1.25f)
 
-    // Wide feathered elliptical bloom from left and right center edges tapering smoothly to top/bottom corners
+    // Wide feathered elliptical bloom (2 optimized layers per side: deeper saturation on Light mode)
     val leftCenter = Offset(0f, leftCenterY)
     val rightCenter = Offset(w, rightCenterY)
-    val bloomLayers = listOf(
-        Triple(1.00f, 1.00f, 0.34f),
-        Triple(0.72f, 0.82f, 0.48f),
-        Triple(0.46f, 0.62f, 0.68f)
-    )
-    bloomLayers.forEach { (rxFrac, ryFrac, alphaMul) ->
+    val outerColor = if (isDark) deepColor else deepColor
+    val innerColor = if (isDark) highlightColor else primaryColor
+
+    val bloomLayers = if (liteMode) {
+        listOf(Triple(0.84f, 0.90f, 0.76f))
+    } else {
+        listOf(
+            Triple(1.00f, 1.00f, 0.58f),
+            Triple(0.56f, 0.70f, 0.84f)
+        )
+    }
+    bloomLayers.forEachIndexed { idx, (rxFrac, ryFrac, alphaMul) ->
         val rx = spreadX * rxFrac
         val ry = spreadY * ryFrac
-        val layerColor = when (alphaMul) {
-            0.34f -> deepColor
-            0.48f -> primaryColor
-            else -> highlightColor
-        }
-        val a = (baseAlpha * alphaMul).coerceIn(0f, 0.58f)
+        val layerColor = if (idx == 0) outerColor else innerColor
+        val maxCap = if (isDark) 0.78f else 0.68f
+        val a = (baseAlpha * alphaMul).coerceIn(0f, maxCap)
 
-        // Left horizon glow (scaled vertically for silky oval taper)
+        // Left horizon glow
         drawOval(
             brush = Brush.radialGradient(
-                colors = listOf(layerColor.copy(alpha = a), layerColor.copy(alpha = a * 0.32f), Color.Transparent),
+                colors = listOf(layerColor.copy(alpha = a), layerColor.copy(alpha = a * 0.42f), Color.Transparent),
                 center = leftCenter,
                 radius = maxOf(rx, ry)
             ),
@@ -748,7 +754,7 @@ private fun DrawScope.drawHorizonDualPulse(
         // Right horizon glow (symmetrical counterpart)
         drawOval(
             brush = Brush.radialGradient(
-                colors = listOf(layerColor.copy(alpha = a), layerColor.copy(alpha = a * 0.32f), Color.Transparent),
+                colors = listOf(layerColor.copy(alpha = a), layerColor.copy(alpha = a * 0.42f), Color.Transparent),
                 center = rightCenter,
                 radius = maxOf(rx, ry)
             ),
@@ -757,17 +763,17 @@ private fun DrawScope.drawHorizonDualPulse(
         )
     }
 
-    // Ultra-refined inner edge core ribbons strictly flanking the left & right mid-arcs
-    val coreAlpha = (if (isDark) 0.52f else 0.38f) * pulseStrength.coerceIn(0f, 1.1f)
-    val coreHalfH = spreadY * 0.64f
-    val coreStroke = (2.6.dp.toPx() + scaled * 2.2.dp.toPx()).coerceAtMost(5.5.dp.toPx())
+    // Luminous inner edge core ribbons strictly flanking the left & right mid-arcs
+    val coreAlpha = (if (isDark) 0.90f else 0.78f) * pulseStrength.coerceIn(0f, 1.15f)
+    val coreHalfH = spreadY * 0.72f
+    val coreStroke = (4.2.dp.toPx() + scaled * 3.6.dp.toPx()).coerceAtMost(8.5.dp.toPx())
 
     val leftCoreBrush = Brush.verticalGradient(
         colors = listOf(
             Color.Transparent,
-            primaryColor.copy(alpha = coreAlpha * 0.62f),
-            highlightColor.copy(alpha = coreAlpha),
-            primaryColor.copy(alpha = coreAlpha * 0.62f),
+            primaryColor.copy(alpha = (coreAlpha * 0.76f).coerceAtMost(0.95f)),
+            (if (isDark) highlightColor else deepColor).copy(alpha = coreAlpha.coerceAtMost(1f)),
+            primaryColor.copy(alpha = (coreAlpha * 0.76f).coerceAtMost(0.95f)),
             Color.Transparent
         ),
         startY = leftCenterY - coreHalfH,
@@ -775,8 +781,8 @@ private fun DrawScope.drawHorizonDualPulse(
     )
     drawLine(
         brush = leftCoreBrush,
-        start = Offset(coreStroke * 0.5f, leftCenterY - coreHalfH),
-        end = Offset(coreStroke * 0.5f, leftCenterY + coreHalfH),
+        start = Offset(coreStroke * 0.45f, leftCenterY - coreHalfH),
+        end = Offset(coreStroke * 0.45f, leftCenterY + coreHalfH),
         strokeWidth = coreStroke,
         cap = StrokeCap.Round
     )
@@ -784,9 +790,9 @@ private fun DrawScope.drawHorizonDualPulse(
     val rightCoreBrush = Brush.verticalGradient(
         colors = listOf(
             Color.Transparent,
-            primaryColor.copy(alpha = coreAlpha * 0.62f),
-            highlightColor.copy(alpha = coreAlpha),
-            primaryColor.copy(alpha = coreAlpha * 0.62f),
+            primaryColor.copy(alpha = (coreAlpha * 0.76f).coerceAtMost(0.95f)),
+            (if (isDark) highlightColor else deepColor).copy(alpha = coreAlpha.coerceAtMost(1f)),
+            primaryColor.copy(alpha = (coreAlpha * 0.76f).coerceAtMost(0.95f)),
             Color.Transparent
         ),
         startY = rightCenterY - coreHalfH,
@@ -794,8 +800,8 @@ private fun DrawScope.drawHorizonDualPulse(
     )
     drawLine(
         brush = rightCoreBrush,
-        start = Offset(w - coreStroke * 0.5f, rightCenterY - coreHalfH),
-        end = Offset(w - coreStroke * 0.5f, rightCenterY + coreHalfH),
+        start = Offset(w - coreStroke * 0.45f, rightCenterY - coreHalfH),
+        end = Offset(w - coreStroke * 0.45f, rightCenterY + coreHalfH),
         strokeWidth = coreStroke,
         cap = StrokeCap.Round
     )

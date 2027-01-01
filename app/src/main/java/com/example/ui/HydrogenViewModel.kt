@@ -1744,6 +1744,14 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         showTransientNotice(if (next) "Haptic feedback on" else "Haptic feedback off")
     }
 
+    fun toggleLitePerformanceMode() {
+        val next = !_uiState.value.settings.litePerformanceMode
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(litePerformanceMode = next) }
+        }
+        showTransientNotice(if (next) "Lite Performance Mode on" else "Lite Performance Mode off")
+    }
+
     fun toggleAlbumArtHaloEnabled() {
         val next = !_uiState.value.settings.albumArtHaloEnabled
         viewModelScope.launch {

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircle
@@ -518,7 +519,7 @@ fun MiniPlayerGlassCapsule(
                     fallbackEnergy = bassEnergy,
                     energyFlow = bassEnergyFlow
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = media.title,
@@ -599,6 +600,20 @@ fun MiniPlayerGlassCapsule(
                             .graphicsLayer {
                                 translationX = nextNudgeX.value.dp.toPx()
                             }
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("mini_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close mini player",
+                        tint = palette.inkSecondary,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }

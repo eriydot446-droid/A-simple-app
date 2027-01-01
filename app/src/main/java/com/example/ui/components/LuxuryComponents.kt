@@ -90,10 +90,12 @@ fun IvoryAtmosphereBackground(
 ) {
     val palette = LocalHydrogenPalette.current
     val reducedMotion = rememberReducedMotion()
-    val liveBassState = bassEnergyFlow?.collectAsStateWithLifecycle()
-    val bass = if (isPlaying) (liveBassState?.value ?: 0f).coerceIn(0f, 1f) else 0f
+    val litePerf = com.example.ui.theme.LocalLitePerformance.current
+    val animateAmbient = !reducedMotion && !litePerf && isPlaying
+    val liveBassState = if (!litePerf) bassEnergyFlow?.collectAsStateWithLifecycle() else null
+    val bass = if (isPlaying && !litePerf) (liveBassState?.value ?: 0f).coerceIn(0f, 1f) else 0f
 
-    val driftTransition = if (!reducedMotion) {
+    val driftTransition = if (animateAmbient) {
         androidx.compose.animation.core.rememberInfiniteTransition(label = "aurora_drift")
     } else {
         null
@@ -103,7 +105,7 @@ fun IvoryAtmosphereBackground(
             initialValue = 0f,
             targetValue = (2f * PI).toFloat(),
             animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                animation = tween(durationMillis = if (isPlaying) 14_000 else 22_000, easing = androidx.compose.animation.core.LinearEasing),
+                animation = tween(durationMillis = 16_000, easing = androidx.compose.animation.core.LinearEasing),
                 repeatMode = androidx.compose.animation.core.RepeatMode.Restart
             ),
             label = "aurora_phase"
@@ -172,7 +174,7 @@ fun IvoryAtmosphereBackground(
         )
 
         // Subtle drifting top metallic velvet sheen
-        if (!reducedMotion) {
+        if (animateAmbient) {
             val sheenX = size.width * (0.5f + sin((driftPhase * 0.5f).toDouble()).toFloat() * 0.45f)
             drawRect(
                 brush = Brush.linearGradient(
@@ -187,14 +189,16 @@ fun IvoryAtmosphereBackground(
             )
         }
 
-        // Tactile paper / velvet grain stipple
-        val grainColor = if (palette.isDark) Color.White else palette.ink
-        grainPoints.forEach { (norm, alpha) ->
-            drawCircle(
-                color = grainColor.copy(alpha = alpha),
-                radius = 1.15.dp.toPx(),
-                center = Offset(norm.x * size.width, norm.y * size.height)
-            )
+        // Tactile paper / velvet grain stipple (skipped in Lite Performance Mode to eliminate 72 draw calls/frame)
+        if (!litePerf) {
+            val grainColor = if (palette.isDark) Color.White else palette.ink
+            grainPoints.forEach { (norm, alpha) ->
+                drawCircle(
+                    color = grainColor.copy(alpha = alpha),
+                    radius = 1.15.dp.toPx(),
+                    center = Offset(norm.x * size.width, norm.y * size.height)
+                )
+            }
         }
     }
 }
@@ -583,6 +587,7 @@ fun GlassIconCapsule(
         ) {
             Box(
                 modifier = Modifier
+                    .fillMaxSize()
                     .clip(CircleShape)
                     .goldSheenSweep(
                         trigger = sheenTrigger,
@@ -727,30 +732,32 @@ fun HydrogenEmblemMark(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val stroke = (w * 0.055f).coerceAtLeast(2f)
+        val stroke = (w * 0.055f).coerceAtLeast(1.1f)
 
+        // Symmetrically centered bars around x = 0.50
         val leftBar = Path().apply {
-            moveTo(w * 0.28f, h * 0.26f)
-            lineTo(w * 0.39f, h * 0.20f)
-            lineTo(w * 0.39f, h * 0.74f)
-            lineTo(w * 0.28f, h * 0.80f)
+            moveTo(w * 0.26f, h * 0.26f)
+            lineTo(w * 0.37f, h * 0.20f)
+            lineTo(w * 0.37f, h * 0.74f)
+            lineTo(w * 0.26f, h * 0.80f)
             close()
         }
         val rightBar = Path().apply {
-            moveTo(w * 0.61f, h * 0.26f)
-            lineTo(w * 0.72f, h * 0.20f)
-            lineTo(w * 0.72f, h * 0.74f)
-            lineTo(w * 0.61f, h * 0.80f)
+            moveTo(w * 0.63f, h * 0.26f)
+            lineTo(w * 0.74f, h * 0.20f)
+            lineTo(w * 0.74f, h * 0.74f)
+            lineTo(w * 0.63f, h * 0.80f)
             close()
         }
         val fillBrush = Brush.verticalGradient(listOf(highlightColor, strokeColor))
         drawPath(leftBar, brush = fillBrush)
         drawPath(rightBar, brush = fillBrush)
 
+        // Centered play triangle balanced inside the gap (0.37..0.63)
         val playTri = Path().apply {
-            moveTo(w * 0.44f, h * 0.40f)
-            lineTo(w * 0.60f, h * 0.50f)
-            lineTo(w * 0.44f, h * 0.60f)
+            moveTo(w * 0.43f, h * 0.40f)
+            lineTo(w * 0.58f, h * 0.50f)
+            lineTo(w * 0.43f, h * 0.60f)
             close()
         }
         drawPath(playTri, color = highlightColor)
@@ -763,7 +770,7 @@ fun HydrogenEmblemMark(
                 useCenter = false,
                 topLeft = Offset(w * 0.06f, h * 0.32f),
                 size = Size(w * 0.88f, h * 0.36f),
-                style = Stroke(width = stroke * 0.6f, cap = StrokeCap.Round)
+                style = Stroke(width = stroke * 0.65f, cap = StrokeCap.Round)
             )
         }
     }
@@ -783,10 +790,12 @@ fun HydrogenTripleSettingsCapsule(
     val palette = LocalHydrogenPalette.current
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val reducedMotion = rememberReducedMotion()
+    val litePerf = com.example.ui.theme.LocalLitePerformance.current
+    val staticMode = reducedMotion || litePerf
     val interaction = remember { MutableInteractionSource() }
     val scope = rememberCoroutineScope()
 
-    val infinite = if (!reducedMotion) {
+    val infinite = if (!staticMode) {
         androidx.compose.animation.core.rememberInfiniteTransition(label = "triple_logo_wave")
     } else {
         null
@@ -795,7 +804,7 @@ fun HydrogenTripleSettingsCapsule(
         initialValue = 0f,
         targetValue = (2f * Math.PI).toFloat(),
         animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(durationMillis = 2600, easing = androidx.compose.animation.core.LinearEasing),
+            animation = androidx.compose.animation.core.tween(durationMillis = 2800, easing = androidx.compose.animation.core.LinearEasing),
             repeatMode = androidx.compose.animation.core.RepeatMode.Restart
         ),
         label = "triple_logo_phase"
@@ -845,7 +854,7 @@ fun HydrogenTripleSettingsCapsule(
         GlassCapsule(
             modifier = Modifier.size(width = 30.dp, height = 50.dp),
             shape = RoundedCornerShape(50),
-            elevation = 6.dp
+            elevation = if (litePerf) 2.dp else 6.dp
         ) {
             Column(
                 modifier = Modifier
@@ -855,20 +864,21 @@ fun HydrogenTripleSettingsCapsule(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 for (i in 0 until 3) {
-                    val phase = (wavePhase?.value ?: 0f) - i * 0.9f
-                    val breath = if (reducedMotion) 1f else 0.88f + 0.14f * (0.5f + 0.5f * kotlin.math.sin(phase.toDouble()).toFloat())
-                    val alphaAnim = if (reducedMotion) 0.92f else 0.62f + 0.36f * (0.5f + 0.5f * kotlin.math.sin(phase.toDouble()).toFloat())
                     HydrogenEmblemMark(
                         strokeColor = if (palette.isDark) palette.primary else palette.deepAccent,
                         highlightColor = palette.highlight,
                         ringProgress = 1f,
                         modifier = Modifier
-                            .size(12.dp)
+                            .size(13.dp)
                             .graphicsLayer {
+                                // Read animated wave phase strictly in draw/layer phase -> zero per-frame recomposition
+                                val phase = (wavePhase?.value ?: 0f) - i * 0.9f
+                                val w = 0.5f + 0.5f * kotlin.math.sin(phase.toDouble()).toFloat()
+                                val breath = if (staticMode) 1f else 0.88f + 0.14f * w
                                 val s = breath * tapPulse[i].value
                                 scaleX = s
                                 scaleY = s
-                                alpha = alphaAnim
+                                alpha = if (staticMode) 0.94f else 0.64f + 0.34f * w
                             }
                     )
                 }

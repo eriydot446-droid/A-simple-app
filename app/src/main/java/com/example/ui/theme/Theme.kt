@@ -13,12 +13,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.example.data.AppThemeMode
 import com.example.data.ThemeAccent
+
+val LocalLitePerformance = staticCompositionLocalOf { false }
 
 private val HydrogenShapes = Shapes(
     small = RoundedCornerShape(14.dp),
@@ -39,6 +42,7 @@ fun HydrogenTheme(
     dynamicAccentArgb: Int? = null,
     customAccentArgb: Int? = null,
     matchAlbumArt: Boolean = false,
+    litePerformanceMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isOled = themeMode == AppThemeMode.OLED
@@ -154,7 +158,8 @@ fun HydrogenTheme(
 
     CompositionLocalProvider(
         LocalHydrogenPalette provides palette,
-        LocalHapticFeedback provides effectiveHaptics
+        LocalHapticFeedback provides effectiveHaptics,
+        LocalLitePerformance provides litePerformanceMode
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

@@ -111,6 +111,8 @@ fun LiquidPlayPauseButton(
     val palette = LocalHydrogenPalette.current
     val haptic = LocalHapticFeedback.current
     val reducedMotion = rememberReducedMotion()
+    val litePerf = com.example.ui.theme.LocalLitePerformance.current
+    val calmMode = reducedMotion || litePerf
     val scope = rememberCoroutineScope()
 
     val livePosMs = if (positionFlow != null) {
@@ -194,8 +196,8 @@ fun LiquidPlayPauseButton(
         label = "liquid_activity_factor"
     )
 
-    LaunchedEffect(isPlaying, reducedMotion) {
-        if (reducedMotion) {
+    LaunchedEffect(isPlaying, calmMode) {
+        if (calmMode) {
             wavePhase = 0f
             smoothedBass = 0f
             return@LaunchedEffect
@@ -228,7 +230,7 @@ fun LiquidPlayPauseButton(
     }
 
     // Fluid shape morph: relaxed rounded-square when paused -> taut breathing circle when playing
-    val breathVal = if (isPlaying && !reducedMotion) {
+    val breathVal = if (isPlaying && !calmMode) {
         val transition = rememberInfiniteTransition(label = "liquid_vessel_breath")
         transition.animateFloat(
             initialValue = 0f,
@@ -429,7 +431,7 @@ fun LiquidPlayPauseButton(
                         center = Offset(w * 0.5f, h * 0.92f)
                     )
 
-                    if (!reducedMotion && effectiveFill > 0.08f) {
+                    if (!calmMode && effectiveFill > 0.08f) {
                         val liquidHeight = (h - baseWaterY).coerceAtLeast(1f)
                         for (seed in VesselBubbleSeeds) {
                             val life = ((bubbleClock * seed.speed + seed.phaseOffset) % 1f)

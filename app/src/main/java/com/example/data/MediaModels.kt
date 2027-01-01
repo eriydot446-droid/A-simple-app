@@ -285,7 +285,8 @@ data class PlayerSettingsEntity(
     @ColumnInfo(defaultValue = "OFF") val loopMode: String = LoopMode.OFF.name,
     @ColumnInfo(defaultValue = "ONE") val lastActiveLoopMode: String = LoopMode.ONE.name,
     @ColumnInfo(defaultValue = "") val loopTrackIdsCsv: String = "",
-    @ColumnInfo(defaultValue = "0") val loopRepeatLimit: Int = 0
+    @ColumnInfo(defaultValue = "0") val loopRepeatLimit: Int = 0,
+    @ColumnInfo(defaultValue = "0") val litePerformanceMode: Boolean = false
 ) {
     val activeLoopMode: LoopMode
         get() = runCatching { LoopMode.valueOf(loopMode) }.getOrDefault(LoopMode.OFF)

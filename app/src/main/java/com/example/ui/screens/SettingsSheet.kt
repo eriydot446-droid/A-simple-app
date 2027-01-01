@@ -164,6 +164,7 @@ fun SettingsSheet(
     onToggleAlbumArtHalo: () -> Unit = {},
     onSetCustomAccentArgb: (Int?) -> Unit = {},
     onToggleMatchAlbumArtColor: () -> Unit = {},
+    onToggleLitePerformanceMode: () -> Unit = {},
     initialTab: SettingsTab = SettingsTab.APPEARANCE
 ) {
     val palette = LocalHydrogenPalette.current
@@ -383,6 +384,14 @@ fun SettingsSheet(
                                     checked = settings.hapticsEnabled,
                                     onToggle = onToggleHaptics,
                                     testTag = "settings_haptics_switch"
+                                )
+                                HorizontalDivider(color = palette.divider.copy(alpha = 0.45f))
+                                SettingsToggleRow(
+                                    title = "Lite performance mode",
+                                    subtitle = "Calms background drift, bubbles, and heavy shadows for smoother playback on older devices",
+                                    checked = settings.litePerformanceMode,
+                                    onToggle = onToggleLitePerformanceMode,
+                                    testTag = "settings_lite_perf_switch"
                                 )
                             }
                         }
