@@ -17,6 +17,20 @@ enum class RepeatModeState {
     ONE
 }
 
+enum class LoopMode(val label: String, val subtitle: String) {
+    OFF("Off", "Play through once"),
+    ONE("This Song", "Repeat the current track"),
+    SELECTED_ORDER("Selected (Order)", "Loop 2+ chosen songs in order"),
+    ALL_RANDOM("All Songs (Random)", "Shuffle every song endlessly"),
+    SELECTED_RANDOM("Selected (Random)", "Shuffle 2+ chosen songs endlessly");
+
+    val isRandom: Boolean
+        get() = this == ALL_RANDOM || this == SELECTED_RANDOM
+
+    val isSelectedLoop: Boolean
+        get() = this == SELECTED_ORDER || this == SELECTED_RANDOM
+}
+
 enum class HydrogenTab {
     HOME,
     MUSIC,
@@ -265,8 +279,27 @@ data class PlayerSettingsEntity(
     @ColumnInfo(defaultValue = "1") val hapticsEnabled: Boolean = true,
     @ColumnInfo(defaultValue = "1") val albumArtHaloEnabled: Boolean = true,
     @ColumnInfo(defaultValue = "0.0") val audioBalance: Float = 0f,
-    @ColumnInfo(defaultValue = "0") val reverbPreset: Int = 0
+    @ColumnInfo(defaultValue = "0") val reverbPreset: Int = 0,
+    @ColumnInfo(defaultValue = "NULL") val customAccentArgb: Int? = null,
+    @ColumnInfo(defaultValue = "0") val matchAlbumArtColor: Boolean = false,
+    @ColumnInfo(defaultValue = "OFF") val loopMode: String = LoopMode.OFF.name,
+    @ColumnInfo(defaultValue = "ONE") val lastActiveLoopMode: String = LoopMode.ONE.name,
+    @ColumnInfo(defaultValue = "") val loopTrackIdsCsv: String = "",
+    @ColumnInfo(defaultValue = "0") val loopRepeatLimit: Int = 0
 ) {
+    val activeLoopMode: LoopMode
+        get() = runCatching { LoopMode.valueOf(loopMode) }.getOrDefault(LoopMode.OFF)
+
+    val rememberedLoopMode: LoopMode
+        get() = runCatching { LoopMode.valueOf(lastActiveLoopMode) }
+            .getOrDefault(LoopMode.ONE)
+            .let { if (it == LoopMode.OFF) LoopMode.ONE else it }
+
+    val loopTrackIds: List<Long>
+        get() = loopTrackIdsCsv.split(",")
+            .mapNotNull { it.trim().toLongOrNull() }
+            .distinct()
+
     val reverbPresetEnum: RoomReverbPreset
         get() = RoomReverbPreset.fromCode(reverbPreset)
 

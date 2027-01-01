@@ -136,7 +136,7 @@ interface BookmarkDao {
         PlaylistTrackCrossRef::class,
         MediaBookmarkEntity::class
     ],
-    version = 9,
+    version = 11,
     exportSchema = false
 )
 abstract class HydrogenDatabase : RoomDatabase() {
@@ -264,6 +264,22 @@ abstract class HydrogenDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN customAccentArgb INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN matchAlbumArtColor INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN loopMode TEXT NOT NULL DEFAULT 'OFF'")
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN lastActiveLoopMode TEXT NOT NULL DEFAULT 'ONE'")
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN loopTrackIdsCsv TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE player_settings ADD COLUMN loopRepeatLimit INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var INSTANCE: HydrogenDatabase? = null
 
@@ -282,7 +298,9 @@ abstract class HydrogenDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10,
+                        MIGRATION_10_11
                     )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()

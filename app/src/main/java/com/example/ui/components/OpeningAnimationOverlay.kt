@@ -16,11 +16,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -30,7 +34,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -40,19 +44,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AppIconStyle
 import com.example.ui.theme.LocalHydrogenPalette
-import com.example.ui.theme.VioletDeep
-import com.example.ui.theme.VioletHighlight
-import com.example.ui.theme.VioletPrimary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Calm ~1.0s editorial wordmark opening animation.
- * Uses the active theme background directly (no dark flash), a single hairline
- * acoustic wave settling into a quiet rule, and a serif HYDROGEN wordmark with
- * one whisper-thin metallic glint sweep. Pure GPU transforms and tap-to-skip.
+ * Calm ~1.0s editorial logo & wordmark reveal.
+ * Always honors the active theme & custom accent color (never overridden by icon style),
+ * drawing the Hydrogen emblem mark, hairline acoustic wave, and a glint matched to the text width.
  */
 @Composable
 fun OpeningAnimationOverlay(
@@ -63,23 +63,26 @@ fun OpeningAnimationOverlay(
     val palette = LocalHydrogenPalette.current
     val reducedMotion = rememberReducedMotion()
 
-    val isVioletVariant = iconStyle == AppIconStyle.ELECTRIC_VIOLET
-    val accentPrimary = if (isVioletVariant) VioletPrimary else palette.primary
-    val accentHighlight = if (isVioletVariant) VioletHighlight else palette.highlight
-    val accentDeep = if (isVioletVariant) VioletDeep else palette.deepAccent
+    // Always mirror the user's active theme / custom picked color with safe light/dark contrast
+    val accentPrimary = palette.primary
+    val accentHighlight = palette.highlight
+    val accentDeep = palette.deepAccent
 
+    val logoScale = remember { Animatable(0.84f) }
     val waveReveal = remember { Animatable(0f) }
     val waveSettle = remember { Animatable(0f) }
     val wordmarkProgress = remember { Animatable(0f) }
     val glintProgress = remember { Animatable(-0.4f) }
     val overlayAlpha = remember { Animatable(1f) }
     val overlayScale = remember { Animatable(1f) }
+    var wordmarkWidthPx by remember { mutableFloatStateOf(0f) }
 
     val wavePath = remember { Path() }
     val silkEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
 
-    LaunchedEffect(iconStyle, reducedMotion) {
+    LaunchedEffect(reducedMotion) {
         if (reducedMotion) {
+            logoScale.snapTo(1f)
             waveReveal.snapTo(1f)
             waveSettle.snapTo(1f)
             wordmarkProgress.snapTo(1f)
@@ -89,22 +92,25 @@ fun OpeningAnimationOverlay(
         }
 
         launch {
-            waveReveal.animateTo(1f, tween(durationMillis = 360, easing = silkEasing))
+            logoScale.animateTo(1f, tween(durationMillis = 460, easing = silkEasing))
+        }
+        launch {
+            waveReveal.animateTo(1f, tween(durationMillis = 420, easing = silkEasing))
         }
         launch {
             delay(180)
-            waveSettle.animateTo(1f, tween(durationMillis = 480, easing = silkEasing))
+            waveSettle.animateTo(1f, tween(durationMillis = 460, easing = silkEasing))
         }
         launch {
             delay(110)
             wordmarkProgress.animateTo(1f, tween(durationMillis = 460, easing = silkEasing))
         }
         launch {
-            delay(300)
-            glintProgress.animateTo(1.4f, tween(durationMillis = 500, easing = FastOutSlowInEasing))
+            delay(280)
+            glintProgress.animateTo(1.4f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
         }
 
-        delay(720)
+        delay(760)
         launch {
             overlayScale.animateTo(1.025f, tween(durationMillis = 280, easing = FastOutSlowInEasing))
         }
@@ -140,15 +146,33 @@ fun OpeningAnimationOverlay(
             verticalArrangement = Arrangement.Center
         ) {
             val wp = wordmarkProgress.value
+            val wr = waveReveal.value
+
+            // Live theme-matched Hydrogen emblem logo with orbital ring draw-in
+            HydrogenEmblemMark(
+                strokeColor = if (palette.isDark) accentPrimary else accentDeep,
+                highlightColor = accentHighlight,
+                ringProgress = wr,
+                modifier = Modifier
+                    .size(64.dp)
+                    .graphicsLayer {
+                        alpha = wr.coerceIn(0f, 1f)
+                        scaleX = logoScale.value
+                        scaleY = logoScale.value
+                    }
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             val trackingSp = (3.0f + 5.5f * wp).sp
             val glintPos = glintProgress.value
             val inkColor = palette.ink
             val sheenColor = if (palette.isDark) {
                 accentHighlight.copy(alpha = 0.96f)
             } else {
-                accentPrimary.copy(alpha = 0.92f)
+                accentDeep.copy(alpha = 0.94f)
             }
-            val glintEndPx = with(LocalDensity.current) { 280.dp.toPx() }
+            val effectiveGlintEnd = wordmarkWidthPx.coerceAtLeast(180f)
             val wordmarkBrush = if (glintPos in 0.0f..1.0f) {
                 Brush.linearGradient(
                     colorStops = arrayOf(
@@ -159,7 +183,7 @@ fun OpeningAnimationOverlay(
                         1f to inkColor
                     ),
                     start = Offset(0f, 0f),
-                    end = Offset(glintEndPx, 0f)
+                    end = Offset(effectiveGlintEnd, 0f)
                 )
             } else {
                 null
@@ -184,10 +208,12 @@ fun OpeningAnimationOverlay(
                         letterSpacing = trackingSp
                     )
                 },
-                modifier = Modifier.graphicsLayer {
-                    alpha = wp
-                    translationY = (1f - wp) * 14.dp.toPx()
-                }
+                modifier = Modifier
+                    .onSizeChanged { wordmarkWidthPx = it.width.toFloat() }
+                    .graphicsLayer {
+                        alpha = wp
+                        translationY = (1f - wp) * 14.dp.toPx()
+                    }
             )
 
             Spacer(modifier = Modifier.height(18.dp))

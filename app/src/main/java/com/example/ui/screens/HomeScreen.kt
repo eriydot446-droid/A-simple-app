@@ -27,13 +27,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,6 +76,7 @@ import com.example.ui.HydrogenUiState
 import com.example.ui.components.GlassCapsule
 import com.example.ui.components.GlassCapsuleButton
 import com.example.ui.components.GlassIconCapsule
+import com.example.ui.components.HydrogenTripleSettingsCapsule
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.MiniWaveProgressLine
 import com.example.ui.components.NowPlayingBars
@@ -128,12 +132,12 @@ fun HomeScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
             contentPadding = PaddingValues(
-                start = 24.dp,
-                end = 24.dp,
-                top = 18.dp,
+                start = 20.dp,
+                end = 20.dp,
+                top = 16.dp,
                 bottom = contentBottomPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(22.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // Editorial masthead with scroll-linked parallax shrink & fade
             item(key = "header") {
@@ -160,46 +164,61 @@ fun HomeScreen(
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (state.hasAnyMediaPermission) {
-                            if (state.isScanning) {
-                                Box(
-                                    modifier = Modifier.size(48.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = palette.primary
-                                    )
-                                }
-                            } else {
-                                GlassIconCapsule(
-                                    icon = Icons.Rounded.Refresh,
-                                    contentDescription = stringResource(R.string.rescan_library),
-                                    onClick = onRescan,
-                                    motionStyle = com.example.ui.components.IconMotionStyle.RADAR_SWEEP,
-                                    testTag = "home_rescan_button",
-                                    iconSize = 20.dp
+                        var showHomeMenu by remember { mutableStateOf(false) }
+                        if (state.isScanning) {
+                            Box(
+                                modifier = Modifier.size(48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.primary
                                 )
                             }
+                        } else {
+                            Box {
+                                GlassIconCapsule(
+                                    icon = Icons.Rounded.MoreVert,
+                                    contentDescription = "More options",
+                                    onClick = { showHomeMenu = true },
+                                    testTag = "home_more_button",
+                                    iconSize = 20.dp
+                                )
+                                DropdownMenu(
+                                    expanded = showHomeMenu,
+                                    onDismissRequest = { showHomeMenu = false },
+                                    containerColor = palette.card
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Listening insights", color = palette.ink) },
+                                        leadingIcon = { Icon(Icons.Rounded.Insights, contentDescription = null, tint = palette.deepAccent) },
+                                        onClick = {
+                                            showHomeMenu = false
+                                            onOpenInsights()
+                                        },
+                                        modifier = Modifier.testTag("home_insights_button")
+                                    )
+                                    if (state.hasAnyMediaPermission) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.rescan_library), color = palette.ink) },
+                                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = palette.deepAccent) },
+                                            onClick = {
+                                                showHomeMenu = false
+                                                onRescan()
+                                            },
+                                            modifier = Modifier.testTag("home_rescan_button")
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        GlassIconCapsule(
-                            icon = Icons.Rounded.Insights,
-                            contentDescription = "Listening insights",
-                            onClick = onOpenInsights,
-                            motionStyle = com.example.ui.components.IconMotionStyle.BAR_WAVE,
-                            testTag = "home_insights_button",
-                            iconSize = 20.dp
-                        )
-                        GlassIconCapsule(
-                            icon = Icons.Rounded.Settings,
-                            contentDescription = "Settings",
+                        HydrogenTripleSettingsCapsule(
                             onClick = onOpenAppPreferences,
-                            motionStyle = com.example.ui.components.IconMotionStyle.GEAR_RATCHET,
-                            testTag = "home_settings_button",
-                            iconSize = 20.dp
+                            contentDescription = "Settings",
+                            testTag = "home_settings_button"
                         )
                     }
                 }
@@ -559,7 +578,10 @@ fun HomeScreen(
                             style = MaterialTheme.typography.titleMedium,
                             color = palette.ink
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             GlassIconCapsule(
                                 icon = Icons.Rounded.Insights,
                                 contentDescription = "Listening insights",
@@ -567,12 +589,10 @@ fun HomeScreen(
                                 motionStyle = com.example.ui.components.IconMotionStyle.BAR_WAVE,
                                 iconSize = 18.dp
                             )
-                            GlassIconCapsule(
-                                icon = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
+                            HydrogenTripleSettingsCapsule(
                                 onClick = onOpenAppPreferences,
-                                motionStyle = com.example.ui.components.IconMotionStyle.GEAR_RATCHET,
-                                iconSize = 18.dp
+                                contentDescription = "Settings",
+                                testTag = "home_pinned_settings_button"
                             )
                         }
                     }
@@ -815,13 +835,13 @@ private fun ContinueHeroCapsule(
                         text = item.title,
                         style = MaterialTheme.typography.titleLarge,
                         color = palette.ink,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = item.artist,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.inkMuted,
+                        color = palette.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1029,22 +1049,26 @@ private fun DeviceMediaRow(
                 }
             }
             Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = item.title,
                     style = MaterialTheme.typography.titleMedium,
                     color = if (isActive) palette.deepAccent else palette.ink,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${if (item.isVideo) "Video" else "Audio"} · ${item.artist}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkMuted,
+                    color = palette.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = formatDuration(item.durationMs),
                 style = TabularTimestampStyle,

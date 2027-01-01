@@ -13,12 +13,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -30,8 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
@@ -49,7 +51,9 @@ import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -104,6 +108,7 @@ import com.example.data.PlaylistSummary
 import com.example.data.SleepTimerOption
 import com.example.data.SmartPlaylistKind
 import com.example.ui.HydrogenUiState
+import com.example.ui.components.GlassCapsule
 import com.example.ui.components.GlassIconCapsule
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.NowPlayingBars
@@ -111,6 +116,7 @@ import com.example.ui.components.SubtleTagChip
 import com.example.ui.components.pressSpring
 import com.example.ui.formatCountdown
 import com.example.ui.formatDuration
+import com.example.ui.theme.AlabasterCard
 import com.example.ui.theme.LocalHydrogenPalette
 import com.example.ui.theme.TabularTimestampStyle
 import kotlin.math.abs
@@ -146,7 +152,8 @@ fun MusicLibrarySheet(
     onAddTracksToPlaylist: (Long, List<MediaItemEntity>) -> Unit = { _, _ -> },
     onRemoveItems: (List<MediaItemEntity>) -> Unit = {},
     onExportPlaylistM3u: () -> Unit = {},
-    onImportPlaylistM3u: () -> Unit = {}
+    onImportPlaylistM3u: () -> Unit = {},
+    onAddTrackToLoop: (MediaItemEntity) -> Unit = {}
 ) {
     val palette = LocalHydrogenPalette.current
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -173,8 +180,9 @@ fun MusicLibrarySheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .height(560.dp),
+                .fillMaxHeight(0.84f)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -183,6 +191,9 @@ fun MusicLibrarySheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -222,7 +233,7 @@ fun MusicLibrarySheet(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (isMultiSelect) {
                         GlassIconCapsule(
                             icon = Icons.Rounded.Close,
@@ -234,16 +245,11 @@ fun MusicLibrarySheet(
                             testTag = "music_multiselect_close"
                         )
                     } else {
+                        var showLibMenu by remember { mutableStateOf(false) }
                         if (state.musicBrowseMode == MusicBrowseMode.PLAYLISTS &&
                             state.activePlaylistId == null &&
                             state.activeSmartPlaylist == null
                         ) {
-                            GlassIconCapsule(
-                                icon = Icons.Rounded.FileDownload,
-                                contentDescription = "Import .m3u playlist",
-                                onClick = onImportPlaylistM3u,
-                                testTag = "music_import_m3u_button"
-                            )
                             GlassIconCapsule(
                                 icon = Icons.Rounded.Add,
                                 contentDescription = "New playlist",
@@ -251,37 +257,75 @@ fun MusicLibrarySheet(
                                 testTag = "music_new_playlist_button"
                             )
                         }
-                        if (inCustomPlaylist) {
+                        Box {
                             GlassIconCapsule(
-                                icon = Icons.Rounded.FileUpload,
-                                contentDescription = "Export .m3u playlist",
-                                onClick = onExportPlaylistM3u,
-                                testTag = "music_export_m3u_button"
+                                icon = Icons.Rounded.MoreVert,
+                                contentDescription = "Library options",
+                                onClick = { showLibMenu = true },
+                                testTag = "music_library_more_button"
                             )
+                            DropdownMenu(
+                                expanded = showLibMenu,
+                                onDismissRequest = { showLibMenu = false },
+                                containerColor = palette.card
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.import_audio), color = palette.ink) },
+                                    leadingIcon = { Icon(Icons.Rounded.LibraryAdd, contentDescription = null, tint = palette.deepAccent) },
+                                    onClick = {
+                                        showLibMenu = false
+                                        onImportAudio()
+                                    },
+                                    modifier = Modifier.testTag("music_import_audio_button")
+                                )
+                                if (state.musicBrowseMode == MusicBrowseMode.PLAYLISTS &&
+                                    state.activePlaylistId == null &&
+                                    state.activeSmartPlaylist == null
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Import .m3u playlist", color = palette.ink) },
+                                        leadingIcon = { Icon(Icons.Rounded.FileDownload, contentDescription = null, tint = palette.deepAccent) },
+                                        onClick = {
+                                            showLibMenu = false
+                                            onImportPlaylistM3u()
+                                        },
+                                        modifier = Modifier.testTag("music_import_m3u_button")
+                                    )
+                                }
+                                if (inCustomPlaylist) {
+                                    DropdownMenuItem(
+                                        text = { Text("Export .m3u playlist", color = palette.ink) },
+                                        leadingIcon = { Icon(Icons.Rounded.FileUpload, contentDescription = null, tint = palette.deepAccent) },
+                                        onClick = {
+                                            showLibMenu = false
+                                            onExportPlaylistM3u()
+                                        },
+                                        modifier = Modifier.testTag("music_export_m3u_button")
+                                    )
+                                }
+                                if (showTrackList && visibleTracks.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.select_tracks), color = palette.ink) },
+                                        leadingIcon = { Icon(Icons.Rounded.Checklist, contentDescription = null, tint = palette.deepAccent) },
+                                        onClick = {
+                                            showLibMenu = false
+                                            isMultiSelect = true
+                                            selectedIds = emptySet()
+                                        },
+                                        modifier = Modifier.testTag("music_multiselect_toggle")
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.rescan_library), color = palette.ink) },
+                                    leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = palette.deepAccent) },
+                                    onClick = {
+                                        showLibMenu = false
+                                        if (state.hasAudioPermission) onRescan() else onRequestPermissions()
+                                    },
+                                    modifier = Modifier.testTag("music_sheet_rescan_button")
+                                )
+                            }
                         }
-                        if (showTrackList && visibleTracks.isNotEmpty()) {
-                            GlassIconCapsule(
-                                icon = Icons.Rounded.Checklist,
-                                contentDescription = stringResource(R.string.select_tracks),
-                                onClick = {
-                                    isMultiSelect = true
-                                    selectedIds = emptySet()
-                                },
-                                testTag = "music_multiselect_toggle"
-                            )
-                        }
-                        GlassIconCapsule(
-                            icon = Icons.Rounded.LibraryAdd,
-                            contentDescription = stringResource(R.string.import_audio),
-                            onClick = onImportAudio,
-                            testTag = "music_import_audio_button"
-                        )
-                        GlassIconCapsule(
-                            icon = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.rescan_library),
-                            onClick = { if (state.hasAudioPermission) onRescan() else onRequestPermissions() },
-                            testTag = "music_sheet_rescan_button"
-                        )
                     }
                 }
             }
@@ -313,41 +357,71 @@ fun MusicLibrarySheet(
                     .testTag("music_search_input")
             )
 
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val modes = listOf(
-                    MusicBrowseMode.ALL to "All",
-                    MusicBrowseMode.FAVORITES to "Favorites",
-                    MusicBrowseMode.PLAYLISTS to "Playlists",
-                    MusicBrowseMode.ARTISTS to "Artists",
-                    MusicBrowseMode.ALBUMS to "Albums",
-                    MusicBrowseMode.FOLDERS to "Folders"
-                )
-                items(modes, key = { it.first.name }) { (mode, label) ->
-                    SubtleTagChip(
-                        label = label,
-                        selected = state.musicBrowseMode == mode,
-                        onClick = {
-                            isMultiSelect = false
-                            selectedIds = emptySet()
-                            onBrowseModeChange(mode)
-                        },
-                        testTag = "music_browse_${mode.name.lowercase()}"
-                    )
-                }
-            }
-
-            if (!inCustomPlaylist && !(state.musicBrowseMode == MusicBrowseMode.PLAYLISTS &&
-                    state.activePlaylistId == null &&
-                    state.activeSmartPlaylist == null)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(LibrarySortMode.entries, key = { "msort_${it.name}" }) { mode ->
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val modes = listOf(
+                        MusicBrowseMode.ALL to "All",
+                        MusicBrowseMode.FAVORITES to "Favorites",
+                        MusicBrowseMode.PLAYLISTS to "Playlists",
+                        MusicBrowseMode.ARTISTS to "Artists",
+                        MusicBrowseMode.ALBUMS to "Albums",
+                        MusicBrowseMode.FOLDERS to "Folders"
+                    )
+                    items(modes, key = { it.first.name }) { (mode, label) ->
                         SubtleTagChip(
-                            label = mode.label,
-                            selected = state.settings.musicSort == mode,
-                            onClick = { onSortChange(mode) },
-                            testTag = "music_sort_${mode.name.lowercase()}"
+                            label = label,
+                            selected = state.musicBrowseMode == mode,
+                            onClick = {
+                                isMultiSelect = false
+                                selectedIds = emptySet()
+                                onBrowseModeChange(mode)
+                            },
+                            testTag = "music_browse_${mode.name.lowercase()}"
                         )
+                    }
+                }
+                if (!inCustomPlaylist && !(state.musicBrowseMode == MusicBrowseMode.PLAYLISTS &&
+                        state.activePlaylistId == null &&
+                        state.activeSmartPlaylist == null)
+                ) {
+                    var showMusicSortMenu by remember { mutableStateOf(false) }
+                    Box {
+                        GlassIconCapsule(
+                            icon = Icons.Rounded.Sort,
+                            contentDescription = "Sort tracks",
+                            onClick = { showMusicSortMenu = true },
+                            testTag = "music_sort_button",
+                            iconSize = 20.dp
+                        )
+                        DropdownMenu(
+                            expanded = showMusicSortMenu,
+                            onDismissRequest = { showMusicSortMenu = false },
+                            containerColor = palette.card
+                        ) {
+                            LibrarySortMode.entries.forEach { mode ->
+                                val selected = state.settings.musicSort == mode
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = mode.label,
+                                            color = if (selected) palette.deepAccent else palette.ink
+                                        )
+                                    },
+                                    onClick = {
+                                        showMusicSortMenu = false
+                                        onSortChange(mode)
+                                    },
+                                    modifier = Modifier.testTag("music_sort_${mode.name.lowercase()}")
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -358,7 +432,7 @@ fun MusicLibrarySheet(
                     state.activeSmartPlaylist == null -> {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         item(key = "smart_playlists_header") {
@@ -423,7 +497,7 @@ fun MusicLibrarySheet(
                     } else {
                         LazyColumn(
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(bottom = 24.dp)
+                            contentPadding = PaddingValues(bottom = 28.dp)
                         ) {
                             items(groups, key = { "grp_${it.first}" }) { (label, count) ->
                                 Row(
@@ -454,13 +528,13 @@ fun MusicLibrarySheet(
                                             text = label,
                                             style = MaterialTheme.typography.titleMedium,
                                             color = palette.ink,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = if (count == 1) "1 track" else "$count tracks",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = palette.inkMuted
+                                            color = palette.inkSecondary
                                         )
                                     }
                                 }
@@ -486,7 +560,7 @@ fun MusicLibrarySheet(
                 else -> {
                     LazyColumn(
                         modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(visibleTracks, key = { it.id }) { track ->
@@ -516,6 +590,7 @@ fun MusicLibrarySheet(
                                 },
                                 onEditMetadata = { onEditMetadata(track) },
                                 onOpenStudioTools = { onOpenStudioTools(track) },
+                                onAddToLoop = { onAddTrackToLoop(track) },
                                 onRemove = { onRemoveItem(track) }
                             )
                         }
@@ -754,6 +829,9 @@ fun QueueAndToolsSheet(
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val rowSwapThresholdPx = with(density) { 54.dp.toPx() }
 
+    var activePanel by remember { mutableIntStateOf(0) } // 0 = Up Next, 1 = Tools
+    var showQueueMenu by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -763,327 +841,400 @@ fun QueueAndToolsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .height(600.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxHeight(0.84f)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Spacious 2-tab switcher so Queue and Playback Tools never crowd each other
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.surface.copy(alpha = if (palette.isDark) 0.72f else 0.85f))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text("MUSIC SPEED", style = MaterialTheme.typography.labelSmall, color = palette.deepAccent)
-                Text(
-                    text = "${"%.2f".format(state.settings.musicPlaybackSpeed).trimEnd('0').trimEnd('.')}×",
-                    style = TabularTimestampStyle,
-                    color = palette.deepAccent
-                )
-            }
-            Slider(
-                value = state.settings.musicPlaybackSpeed.coerceIn(0.5f, 2.5f),
-                onValueChange = { raw ->
-                    val snapped = (raw * 20f).roundToInt() / 20f
-                    onSetMusicSpeed(snapped)
-                },
-                valueRange = 0.5f..2.5f,
-                colors = SliderDefaults.colors(
-                    thumbColor = palette.primary,
-                    activeTrackColor = palette.primary,
-                    inactiveTrackColor = palette.divider
-                ),
-                modifier = Modifier.testTag("music_speed_slider")
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MusicSpeedOptions.forEach { spd ->
-                    val active = abs(state.settings.musicPlaybackSpeed - spd) < 0.01f
-                    SubtleTagChip(
-                        label = "${spd}x".replace(".0x", "x"),
-                        selected = active,
-                        onClick = { onSetMusicSpeed(spd) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("SLEEP TIMER", style = MaterialTheme.typography.labelSmall, color = palette.deepAccent)
-                if (state.isSleepTimerActive) {
-                    Text(
-                        text = when {
-                            state.sleepTimerOption == SleepTimerOption.END_OF_TRACK -> "Track end"
-                            state.isSleepFadingOut -> "Fading · ${formatCountdown(state.sleepRemainingSec)}"
-                            else -> formatCountdown(state.sleepRemainingSec)
-                        },
-                        style = TabularTimestampStyle,
-                        color = palette.deepAccent
-                    )
-                }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SleepTimerOption.entries.forEach { opt ->
-                    SubtleTagChip(
-                        label = opt.label,
-                        selected = state.sleepTimerOption == opt,
-                        onClick = { onSetSleepTimer(opt) },
-                        testTag = "sleep_chip_${opt.name.lowercase()}"
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Fade-out", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
-                listOf(0 to "Off", 10 to "10s", 20 to "20s", 30 to "30s").forEach { (sec, label) ->
-                    SubtleTagChip(
-                        label = label,
-                        selected = state.settings.sleepFadeOutSec == sec,
-                        onClick = { onSetSleepFadeOutSec(sec) },
-                        testTag = "sleep_fade_$sec"
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("EQUALIZER", style = MaterialTheme.typography.labelSmall, color = palette.deepAccent)
-                TextButton(
-                    onClick = onOpenStudioEq,
-                    modifier = Modifier.testTag("queue_studio_eq_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = palette.deepAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.studio_eq),
-                        color = palette.deepAccent,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(EqPreset.entries, key = { it.name }) { preset ->
-                    SubtleTagChip(
-                        label = preset.label,
-                        selected = state.settings.customEqBands.isBlank() && state.settings.equalizerPreset == preset,
-                        onClick = { onSetEqPreset(preset) }
-                    )
-                }
-            }
-
-            HorizontalDivider(color = palette.divider.copy(alpha = 0.6f))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Up Next", style = MaterialTheme.typography.headlineSmall, color = palette.ink)
-                if (queueList.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        state.activeMedia?.takeIf { !it.isVideo }?.let { active ->
-                            IconButton(
-                                onClick = { onOpenStudioTools(active) },
-                                modifier = Modifier.testTag("queue_studio_tools_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentCut,
-                                    contentDescription = stringResource(R.string.studio_tools),
-                                    tint = palette.deepAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { onEditMetadata(active) },
-                                modifier = Modifier.testTag("queue_edit_active_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = stringResource(R.string.edit_details),
-                                    tint = palette.deepAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        TextButton(
-                            onClick = { showSaveDialog = true },
-                            modifier = Modifier.testTag("queue_save_playlist_button")
-                        ) {
-                            Text("Save", color = palette.deepAccent)
-                        }
-                        if (state.queue.isNotEmpty()) {
-                            TextButton(
-                                onClick = onClearQueue,
-                                modifier = Modifier.testTag("queue_clear_button")
-                            ) {
-                                Text("Clear", color = palette.inkMuted)
-                            }
-                        }
+                listOf("Up Next (${queueList.size})", "Tools & EQ").forEachIndexed { tabIdx, label ->
+                    val selected = activePanel == tabIdx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) palette.primary else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { activePanel = tabIdx }
+                            .testTag(if (tabIdx == 0) "queue_tab_up_next" else "queue_tab_tools"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) {
+                                if (palette.isDark) palette.background else AlabasterCard
+                            } else {
+                                palette.inkSecondary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
 
-            if (queueList.isEmpty()) {
-                EmptySheetMessage("Your queue is empty.")
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+            if (activePanel == 0) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    itemsIndexed(queueList, key = { _, it -> "q_${it.id}" }) { idx, item ->
-                        val isActive = state.activeMedia?.id == item.id
-                        val isDragging = draggedIndex == idx
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .zIndex(if (isDragging) 10f else 0f)
-                                .graphicsLayer {
-                                    translationY = if (isDragging) dragOffsetY else 0f
-                                    scaleX = if (isDragging) 1.02f else 1f
-                                    scaleY = if (isDragging) 1.02f else 1f
+                    Text(
+                        text = if (queueList.size == 1) "1 track queued" else "${queueList.size} tracks queued",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.inkSecondary
+                    )
+                    if (queueList.isNotEmpty()) {
+                        Box {
+                            IconButton(
+                                onClick = { showQueueMenu = true },
+                                modifier = Modifier.testTag("queue_more_actions_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "Queue options",
+                                    tint = palette.inkSecondary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showQueueMenu,
+                                onDismissRequest = { showQueueMenu = false },
+                                containerColor = palette.card
+                            ) {
+                                state.activeMedia?.takeIf { !it.isVideo }?.let { active ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.studio_tools), color = palette.ink) },
+                                        leadingIcon = { Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = palette.deepAccent) },
+                                        onClick = {
+                                            showQueueMenu = false
+                                            onOpenStudioTools(active)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.edit_details), color = palette.ink) },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = palette.deepAccent) },
+                                        onClick = {
+                                            showQueueMenu = false
+                                            onEditMetadata(active)
+                                        }
+                                    )
                                 }
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (isDragging) palette.surface else androidx.compose.ui.graphics.Color.Transparent)
-                                .clickable {
-                                    onPlayMedia(item, queueList)
-                                    onDismiss()
-                                }
-                                .padding(vertical = 6.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (state.queue.size > 1) {
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .pointerInput(idx, queueList.size) {
-                                            detectVerticalDragGestures(
-                                                onDragStart = {
-                                                    draggedIndex = idx
-                                                    dragOffsetY = 0f
-                                                },
-                                                onDragEnd = {
-                                                    draggedIndex = -1
-                                                    dragOffsetY = 0f
-                                                },
-                                                onDragCancel = {
-                                                    draggedIndex = -1
-                                                    dragOffsetY = 0f
-                                                },
-                                                onVerticalDrag = { _, deltaY ->
-                                                    dragOffsetY += deltaY
-                                                    if (dragOffsetY > rowSwapThresholdPx && draggedIndex < queueList.lastIndex) {
-                                                        val next = draggedIndex + 1
-                                                        onMoveQueueItem(draggedIndex, next)
-                                                        draggedIndex = next
-                                                        dragOffsetY -= rowSwapThresholdPx
-                                                    } else if (dragOffsetY < -rowSwapThresholdPx && draggedIndex > 0) {
-                                                        val prev = draggedIndex - 1
-                                                        onMoveQueueItem(draggedIndex, prev)
-                                                        draggedIndex = prev
-                                                        dragOffsetY += rowSwapThresholdPx
-                                                    }
-                                                }
-                                            )
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DragHandle,
-                                        contentDescription = "Reorder track",
-                                        tint = if (isDragging) palette.deepAccent else palette.inkMuted,
-                                        modifier = Modifier.size(20.dp)
+                                DropdownMenuItem(
+                                    text = { Text("Save as playlist", color = palette.ink) },
+                                    leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.deepAccent) },
+                                    onClick = {
+                                        showQueueMenu = false
+                                        showSaveDialog = true
+                                    }
+                                )
+                                if (state.queue.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("Clear queue", color = palette.inkMuted) },
+                                        leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, tint = palette.inkMuted) },
+                                        onClick = {
+                                            showQueueMenu = false
+                                            onClearQueue()
+                                        }
                                     )
                                 }
                             }
-                            Box(modifier = Modifier.size(42.dp)) {
-                                MediaArtwork(
-                                    artworkPath = item.artworkPath,
-                                    contentDescription = item.title,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (isActive) {
+                        }
+                    }
+                }
+
+                if (queueList.isEmpty()) {
+                    EmptySheetMessage("Your queue is empty.")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        itemsIndexed(queueList, key = { _, it -> "q_${it.id}" }) { idx, item ->
+                            val isActive = state.activeMedia?.id == item.id
+                            val isDragging = draggedIndex == idx
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .zIndex(if (isDragging) 10f else 0f)
+                                    .graphicsLayer {
+                                        translationY = if (isDragging) dragOffsetY else 0f
+                                        scaleX = if (isDragging) 1.02f else 1f
+                                        scaleY = if (isDragging) 1.02f else 1f
+                                    }
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (isDragging) palette.surface else androidx.compose.ui.graphics.Color.Transparent)
+                                    .clickable {
+                                        onPlayMedia(item, queueList)
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (state.queue.size > 1) {
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.42f)),
+                                            .minimumInteractiveComponentSize()
+                                            .pointerInput(idx, queueList.size) {
+                                                detectVerticalDragGestures(
+                                                    onDragStart = {
+                                                        draggedIndex = idx
+                                                        dragOffsetY = 0f
+                                                    },
+                                                    onDragEnd = {
+                                                        draggedIndex = -1
+                                                        dragOffsetY = 0f
+                                                    },
+                                                    onDragCancel = {
+                                                        draggedIndex = -1
+                                                        dragOffsetY = 0f
+                                                    },
+                                                    onVerticalDrag = { _, deltaY ->
+                                                        dragOffsetY += deltaY
+                                                        if (dragOffsetY > rowSwapThresholdPx && draggedIndex < queueList.lastIndex) {
+                                                            val next = draggedIndex + 1
+                                                            onMoveQueueItem(draggedIndex, next)
+                                                            draggedIndex = next
+                                                            dragOffsetY -= rowSwapThresholdPx
+                                                        } else if (dragOffsetY < -rowSwapThresholdPx && draggedIndex > 0) {
+                                                            val prev = draggedIndex - 1
+                                                            onMoveQueueItem(draggedIndex, prev)
+                                                            draggedIndex = prev
+                                                            dragOffsetY += rowSwapThresholdPx
+                                                        }
+                                                    }
+                                                )
+                                            },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        NowPlayingBars(
-                                            isPlaying = state.isPlaying,
-                                            color = palette.highlight,
-                                            barWidth = 2.5.dp,
-                                            maxBarHeight = 12.dp
+                                        Icon(
+                                            imageVector = Icons.Rounded.DragHandle,
+                                            contentDescription = "Reorder track",
+                                            tint = if (isDragging) palette.deepAccent else palette.inkSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Box(modifier = Modifier.size(46.dp)) {
+                                    MediaArtwork(
+                                        artworkPath = item.artworkPath,
+                                        contentDescription = item.title,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (isActive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.42f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            NowPlayingBars(
+                                                isPlaying = state.isPlaying,
+                                                color = palette.highlight,
+                                                barWidth = 2.5.dp,
+                                                maxBarHeight = 12.dp
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (isActive) palette.deepAccent else palette.ink,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${item.artist} · ${formatDuration(item.durationMs)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (state.queue.size > 1) {
+                                    IconButton(onClick = { onRemoveFromQueue(item) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove from queue",
+                                            tint = palette.inkSecondary,
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                        }
+                    }
+                }
+            } else {
+                // Spacious Playback Tools & Equalizer tab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    GlassCapsule(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), elevation = 4.dp) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("MUSIC SPEED", style = MaterialTheme.typography.labelSmall, color = palette.deepAccent)
                                 Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (isActive) palette.deepAccent else palette.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${item.artist} · ${formatDuration(item.durationMs)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.inkMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = "${"%.2f".format(state.settings.musicPlaybackSpeed).trimEnd('0').trimEnd('.')}×",
+                                    style = TabularTimestampStyle,
+                                    color = palette.deepAccent
                                 )
                             }
-                            if (state.queue.size > 1) {
-                                IconButton(
-                                    onClick = { onMoveQueueItem(idx, (idx - 1).coerceAtLeast(0)) },
-                                    enabled = idx > 0
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowUpward,
-                                        contentDescription = "Move up",
-                                        tint = if (idx > 0) palette.inkSecondary else palette.divider,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onMoveQueueItem(idx, (idx + 1).coerceAtMost(queueList.lastIndex)) },
-                                    enabled = idx < queueList.lastIndex
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ArrowDownward,
-                                        contentDescription = "Move down",
-                                        tint = if (idx < queueList.lastIndex) palette.inkSecondary else palette.divider,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                IconButton(onClick = { onRemoveFromQueue(item) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Remove from queue",
-                                        tint = palette.inkMuted,
-                                        modifier = Modifier.size(18.dp)
+                            Slider(
+                                value = state.settings.musicPlaybackSpeed.coerceIn(0.5f, 2.5f),
+                                onValueChange = { raw ->
+                                    val snapped = (raw * 20f).roundToInt() / 20f
+                                    onSetMusicSpeed(snapped)
+                                },
+                                valueRange = 0.5f..2.5f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = palette.primary,
+                                    activeTrackColor = palette.primary,
+                                    inactiveTrackColor = palette.divider
+                                ),
+                                modifier = Modifier.testTag("music_speed_slider")
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MusicSpeedOptions.forEach { spd ->
+                                    val active = abs(state.settings.musicPlaybackSpeed - spd) < 0.01f
+                                    SubtleTagChip(
+                                        label = "${spd}x".replace(".0x", "x"),
+                                        selected = active,
+                                        onClick = { onSetMusicSpeed(spd) }
                                     )
                                 }
                             }
                         }
                     }
+
+                    GlassCapsule(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), elevation = 4.dp) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("SLEEP TIMER", style = MaterialTheme.typography.labelSmall, color = palette.deepAccent)
+                                if (state.isSleepTimerActive) {
+                                    Text(
+                                        text = when {
+                                            state.sleepTimerOption == SleepTimerOption.END_OF_TRACK -> "Track end"
+                                            state.isSleepFadingOut -> "Fading · ${formatCountdown(state.sleepRemainingSec)}"
+                                            else -> formatCountdown(state.sleepRemainingSec)
+                                        },
+                                        style = TabularTimestampStyle,
+                                        color = palette.deepAccent
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SleepTimerOption.entries.forEach { opt ->
+                                    SubtleTagChip(
+                                        label = opt.label,
+                                        selected = state.sleepTimerOption == opt,
+                                        onClick = { onSetSleepTimer(opt) },
+                                        testTag = "sleep_chip_${opt.name.lowercase()}"
+                                    )
+                                }
+                            }
+                            Text("Fade-out", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(0 to "Off", 10 to "10s", 20 to "20s", 30 to "30s").forEach { (sec, label) ->
+                                    SubtleTagChip(
+                                        label = label,
+                                        selected = state.settings.sleepFadeOutSec == sec,
+                                        onClick = { onSetSleepFadeOutSec(sec) },
+                                        testTag = "sleep_fade_$sec"
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    GlassCapsule(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), elevation = 4.dp) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("EQUALIZER", style = MaterialTheme.typography.labelSmall, color = palette.deepAccent)
+                                TextButton(
+                                    onClick = onOpenStudioEq,
+                                    modifier = Modifier.testTag("queue_studio_eq_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = palette.deepAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.studio_eq),
+                                        color = palette.deepAccent,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                EqPreset.entries.forEach { preset ->
+                                    SubtleTagChip(
+                                        label = preset.label,
+                                        selected = state.settings.customEqBands.isBlank() && state.settings.equalizerPreset == preset,
+                                        onClick = { onSetEqPreset(preset) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(24.dp))
                 }
             }
         }
@@ -1130,20 +1281,20 @@ private fun PlaylistRow(
                 text = summary.playlist.name,
                 style = MaterialTheme.typography.titleMedium,
                 color = palette.ink,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = if (summary.trackCount == 1) "1 track" else "${summary.trackCount} tracks",
                 style = MaterialTheme.typography.bodySmall,
-                color = palette.inkMuted
+                color = palette.inkSecondary
             )
         }
         IconButton(onClick = onRename) {
-            Icon(Icons.Rounded.Edit, contentDescription = "Rename playlist", tint = palette.inkMuted, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.Edit, contentDescription = "Rename playlist", tint = palette.inkSecondary, modifier = Modifier.size(20.dp))
         }
         IconButton(onClick = onDelete) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete playlist", tint = palette.inkMuted, modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete playlist", tint = palette.inkSecondary, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -1166,6 +1317,7 @@ private fun AudioTrackRichRow(
     onRemoveFromPlaylist: () -> Unit,
     onEditMetadata: () -> Unit = {},
     onOpenStudioTools: () -> Unit = {},
+    onAddToLoop: () -> Unit = {},
     onRemove: () -> Unit
 ) {
     val palette = LocalHydrogenPalette.current
@@ -1311,13 +1463,13 @@ private fun AudioTrackRichRow(
                         text = track.title,
                         style = MaterialTheme.typography.titleSmall,
                         color = if (isActive) palette.deepAccent else palette.ink,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${track.artist} · ${formatDuration(track.durationMs)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted,
+                        color = palette.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1366,6 +1518,14 @@ private fun AudioTrackRichRow(
                             onClick = {
                                 menuExpanded = false
                                 onAddToPlaylist()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to Loop", color = palette.ink) },
+                            leadingIcon = { Icon(Icons.Rounded.Repeat, contentDescription = null, tint = palette.deepAccent) },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToLoop()
                             }
                         )
                         DropdownMenuItem(
@@ -1497,13 +1657,13 @@ private fun SmartPlaylistRow(
                 text = kind.label,
                 style = MaterialTheme.typography.titleMedium,
                 color = palette.ink,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = "${kind.subtitle} · ${if (trackCount == 1) "1 track" else "$trackCount tracks"}",
                 style = MaterialTheme.typography.bodySmall,
-                color = palette.inkMuted,
+                color = palette.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

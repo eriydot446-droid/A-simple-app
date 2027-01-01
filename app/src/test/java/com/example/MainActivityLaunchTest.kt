@@ -156,8 +156,6 @@ class MainActivityLaunchTest {
                     onResetLyricsOffset = {},
                     onSetLyricsTextSize = {},
                     onPickLrcFile = {},
-                    onToggleAbLoop = {},
-                    onClearAbLoop = {},
                     onMoveQueueItem = { _, _ -> },
                     onRemoveFromQueue = {},
                     onClearQueue = {},
@@ -184,7 +182,8 @@ class MainActivityLaunchTest {
         composeRule.onNodeWithText("Clair de Lune").assertExists()
         composeRule.onNodeWithText("Lyrics").assertExists()
         composeRule.onNodeWithTag("music_wave_progress").assertExists()
-        composeRule.onNodeWithTag("music_ab_loop_button").assertExists()
+        composeRule.onNodeWithTag("music_repeat_button").assertExists()
+        composeRule.onNodeWithTag("music_loop_button").assertDoesNotExist()
         composeRule.onNodeWithTag("music_eq_button").assertDoesNotExist()
     }
 
@@ -224,8 +223,6 @@ class MainActivityLaunchTest {
                     onResetLyricsOffset = {},
                     onSetLyricsTextSize = {},
                     onPickLrcFile = {},
-                    onToggleAbLoop = {},
-                    onClearAbLoop = {},
                     onMoveQueueItem = { _, _ -> },
                     onRemoveFromQueue = {},
                     onClearQueue = {},
@@ -295,6 +292,8 @@ class MainActivityLaunchTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Morning Light").assertExists()
         composeRule.onNodeWithText("Folders").assertExists()
+        composeRule.onNodeWithTag("video_sort_button").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("video_sort_newest").assertDoesNotExist()
         composeRule.onNodeWithTag("video_sort_recently_added").assertExists()
     }
@@ -314,7 +313,6 @@ class MainActivityLaunchTest {
                     onSetThemeMode = {},
                     onSetThemeAccent = {},
                     onSetAppIconStyle = {},
-                    onReplayOpening = {},
                     onToggleEdgeLighting = {},
                     onSetEdgeLightIntensity = {},
                     onSetEqPreset = {},
@@ -330,12 +328,11 @@ class MainActivityLaunchTest {
         composeRule.onNodeWithText("Settings").assertExists()
         composeRule.onNodeWithTag("settings_tab_bar").assertExists()
 
-        // Appearance (Look) tab is active by default
+        // Appearance (Look) tab is active by default with unified custom color picker
         composeRule.onNodeWithTag("theme_chip_obsidian").assertExists()
-        composeRule.onNodeWithTag("accent_chip_rose_gold").assertExists()
+        composeRule.onNodeWithTag("custom_color_picker").assertExists()
+        composeRule.onNodeWithTag("settings_match_artwork_switch").assertExists()
         composeRule.onNodeWithTag("app_icon_option_electric_violet").assertExists()
-        composeRule.onNodeWithTag("replay_opening_button").assertExists()
-        composeRule.onNodeWithTag("visualizer_color_gold").assertExists()
 
         // Switch to Audio tab
         composeRule.onNodeWithTag("settings_tab_audio").performClick()
@@ -345,16 +342,12 @@ class MainActivityLaunchTest {
         composeRule.onNodeWithTag("settings_sleep_fade_20").assertExists()
         composeRule.onNodeWithText("Deep Bass").assertExists()
 
-        // Switch to Video tab
-        composeRule.onNodeWithTag("settings_tab_video").performClick()
+        // Switch to Library & Video tab
+        composeRule.onNodeWithTag("settings_tab_library").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("double_tap_seek_15").assertExists()
         composeRule.onNodeWithTag("settings_resume_video_switch").assertExists()
         composeRule.onNodeWithTag("settings_autoplay_video_switch").assertExists()
-
-        // Switch to Library tab
-        composeRule.onNodeWithTag("settings_tab_library").performClick()
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_sort_recently_added").assertExists()
         composeRule.onNodeWithTag("min_dur_30000").assertExists()
         composeRule.onNodeWithText("Classical").assertExists()

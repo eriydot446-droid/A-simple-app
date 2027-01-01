@@ -13,9 +13,13 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,24 +44,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,7 +101,6 @@ import com.example.data.HomeSortMode
 import com.example.data.ThemeAccent
 import com.example.data.VisualizerColorMode
 import com.example.ui.HydrogenUiState
-import com.example.ui.components.GlassCapsuleButton
 import com.example.ui.components.SpringCheckBadge
 import com.example.ui.components.SubtleTagChip
 import com.example.ui.components.pressSpring
@@ -112,22 +121,17 @@ enum class SettingsTab(
 ) {
     APPEARANCE(
         label = "Look",
-        subtitle = "Theme, accent color, app icon, and edge glow.",
+        subtitle = "Theme, custom color, logo, and edge glow.",
         icon = Icons.Rounded.Palette
     ),
     AUDIO(
         label = "Audio",
-        subtitle = "Equalizer presets, crossfade, and listening comfort.",
+        subtitle = "Equalizer presets, crossfade, and comfort.",
         icon = Icons.Rounded.GraphicEq
-    ),
-    VIDEO(
-        label = "Video",
-        subtitle = "Seek gestures, resume behavior, and background play.",
-        icon = Icons.Rounded.PlayCircleOutline
     ),
     LIBRARY(
         label = "Library",
-        subtitle = "Home gallery pacing and local scan filters.",
+        subtitle = "Video playback, home gallery, and scan filters.",
         icon = Icons.Rounded.FolderOpen
     )
 }
@@ -140,7 +144,6 @@ fun SettingsSheet(
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetThemeAccent: (ThemeAccent) -> Unit,
     onSetAppIconStyle: (AppIconStyle) -> Unit,
-    onReplayOpening: () -> Unit,
     onToggleEdgeLighting: () -> Unit,
     onSetEdgeLightIntensity: (EdgeLightIntensity) -> Unit,
     onSetEqPreset: (EqPreset) -> Unit,
@@ -159,6 +162,8 @@ fun SettingsSheet(
     onToggleAutoResumeOnHeadset: () -> Unit = {},
     onToggleHaptics: () -> Unit = {},
     onToggleAlbumArtHalo: () -> Unit = {},
+    onSetCustomAccentArgb: (Int?) -> Unit = {},
+    onToggleMatchAlbumArtColor: () -> Unit = {},
     initialTab: SettingsTab = SettingsTab.APPEARANCE
 ) {
     val palette = LocalHydrogenPalette.current
@@ -175,7 +180,7 @@ fun SettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.80f)
+                .fillMaxHeight(0.85f)
                 .navigationBarsPadding()
                 .testTag("settings_sheet")
         ) {
@@ -183,7 +188,7 @@ fun SettingsSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -259,12 +264,12 @@ fun SettingsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 24.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     when (tab) {
                         SettingsTab.APPEARANCE -> {
-                            SettingsCard(title = "Theme & Accent") {
+                            SettingsCard(title = "Theme & Color") {
                                 Text(
                                     text = "Appearance mode",
                                     style = MaterialTheme.typography.bodySmall,
@@ -272,7 +277,7 @@ fun SettingsSheet(
                                 )
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     AppThemeMode.entries.forEach { mode ->
                                         SubtleTagChip(
@@ -283,39 +288,30 @@ fun SettingsSheet(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Accent color",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.inkMuted
+                                HorizontalDivider(color = palette.divider.copy(alpha = 0.45f))
+                                HydrogenColorPicker(
+                                    selectedArgb = if (settings.matchAlbumArtColor && state.artworkAccentArgb != null) {
+                                        state.artworkAccentArgb
+                                    } else {
+                                        settings.customAccentArgb ?: ChampagneGold.toArgb()
+                                    },
+                                    enabled = !settings.matchAlbumArtColor,
+                                    onColorChanged = { argb -> onSetCustomAccentArgb(argb) },
+                                    onResetDefault = { onSetCustomAccentArgb(null) }
                                 )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    ThemeAccent.entries.forEach { accent ->
-                                        val swatchColor = when (accent) {
-                                            ThemeAccent.CHAMPAGNE -> ChampagneGold
-                                            ThemeAccent.ROSE_GOLD -> RoseGoldPrimary
-                                            ThemeAccent.VIOLET -> VioletPrimary
-                                            ThemeAccent.EMERALD -> EmeraldPrimary
-                                            ThemeAccent.SAPPHIRE -> SapphirePrimary
-                                            ThemeAccent.DYNAMIC -> state.artworkAccentArgb?.let { Color(it) } ?: palette.primary
-                                        }
-                                        AccentSwatchChip(
-                                            label = accent.label,
-                                            swatchColor = swatchColor,
-                                            selected = settings.accentTheme == accent,
-                                            onClick = { onSetThemeAccent(accent) },
-                                            testTag = "accent_chip_${accent.name.lowercase()}"
-                                        )
-                                    }
-                                }
+                                HorizontalDivider(color = palette.divider.copy(alpha = 0.45f))
+                                SettingsToggleRow(
+                                    title = "Match album art",
+                                    subtitle = "Automatically tint theme and glow from the current cover",
+                                    checked = settings.matchAlbumArtColor,
+                                    onToggle = onToggleMatchAlbumArtColor,
+                                    testTag = "settings_match_artwork_switch"
+                                )
                             }
 
                             SettingsCard(title = "App Icon") {
                                 Text(
-                                    text = "Changes your launcher icon and opening animation style.",
+                                    text = "Launcher icon style; opening logo follows your chosen color.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.inkMuted
                                 )
@@ -339,31 +335,12 @@ fun SettingsSheet(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                GlassCapsuleButton(
-                                    onClick = onReplayOpening,
-                                    isPrimary = false,
-                                    testTag = "replay_opening_button",
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = palette.deepAccent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = "Replay opening animation",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = palette.ink
-                                    )
-                                }
                             }
 
-                            SettingsCard(title = "Edge Lighting") {
+                            SettingsCard(title = "Horizon Edge Glow") {
                                 SettingsToggleRow(
-                                    title = "Bass-reactive glow",
-                                    subtitle = "Pulse along all four inner rounded corners",
+                                    title = "Horizon Dual-Pulse",
+                                    subtitle = "Blends beneath buttons and dock using your chosen color",
                                     checked = settings.edgeLightingEnabled,
                                     onToggle = onToggleEdgeLighting,
                                     testTag = "settings_edge_switch"
@@ -377,7 +354,7 @@ fun SettingsSheet(
                                     )
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         EdgeLightIntensity.entries.forEach { level ->
                                             SubtleTagChip(
@@ -385,33 +362,6 @@ fun SettingsSheet(
                                                 selected = settings.edgeIntensity == level,
                                                 onClick = { onSetEdgeLightIntensity(level) },
                                                 testTag = "edge_intensity_${level.name.lowercase()}"
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = "Visualizer color",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = palette.inkMuted
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        VisualizerColorMode.entries.forEach { mode ->
-                                            val swatch = when (mode) {
-                                                VisualizerColorMode.VIOLET -> VioletPrimary
-                                                VisualizerColorMode.GOLD -> ChampagneGold
-                                                VisualizerColorMode.ROSE -> RoseGoldPrimary
-                                                VisualizerColorMode.OCEAN -> OceanPrimary
-                                                VisualizerColorMode.THEME -> palette.primary
-                                            }
-                                            AccentSwatchChip(
-                                                label = mode.label,
-                                                swatchColor = swatch,
-                                                selected = settings.visualizerColor == mode,
-                                                onClick = { onSetVisualizerColorMode(mode) },
-                                                testTag = "visualizer_color_${mode.name.lowercase()}"
                                             )
                                         }
                                     }
@@ -512,14 +462,17 @@ fun SettingsSheet(
                             }
                         }
 
-                        SettingsTab.VIDEO -> {
-                            SettingsCard(title = "Gestures") {
+                        SettingsTab.LIBRARY -> {
+                            SettingsCard(title = "Video Playback") {
                                 Text(
                                     text = "Double-tap seek distance",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.inkMuted
                                 )
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     listOf(5, 10, 15, 30).forEach { sec ->
                                         SubtleTagChip(
                                             label = "${sec}s",
@@ -529,9 +482,7 @@ fun SettingsSheet(
                                         )
                                     }
                                 }
-                            }
-
-                            SettingsCard(title = "Playback Behavior") {
+                                HorizontalDivider(color = palette.divider.copy(alpha = 0.45f))
                                 SettingsToggleRow(
                                     title = "Resume video position",
                                     subtitle = "Continue videos where you left off",
@@ -556,9 +507,7 @@ fun SettingsSheet(
                                     testTag = "settings_bg_video_audio_switch"
                                 )
                             }
-                        }
 
-                        SettingsTab.LIBRARY -> {
                             SettingsCard(title = "Home Gallery") {
                                 Text(
                                     text = "Default sort order",
@@ -642,8 +591,209 @@ fun SettingsSheet(
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(28.dp))
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Interactive HSV color picker (2D saturation/brightness pad + rainbow hue bar + live hex entry)
+ * letting users pick any accent color seamlessly across Light, Dark, and OLED themes.
+ */
+@Composable
+private fun HydrogenColorPicker(
+    selectedArgb: Int,
+    enabled: Boolean,
+    onColorChanged: (Int) -> Unit,
+    onResetDefault: () -> Unit
+) {
+    val palette = LocalHydrogenPalette.current
+    val initialHsv = remember(selectedArgb) {
+        FloatArray(3).also { android.graphics.Color.colorToHSV(selectedArgb, it) }
+    }
+    var hue by remember(selectedArgb) { mutableStateOf(initialHsv[0]) }
+    var sat by remember(selectedArgb) { mutableStateOf(initialHsv[1]) }
+    var value by remember(selectedArgb) { mutableStateOf(initialHsv[2]) }
+    val currentHex = remember(hue, sat, value) {
+        val rgb = android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value)) and 0xFFFFFF
+        "#%06X".format(rgb)
+    }
+    var hexInput by remember(currentHex) { mutableStateOf(currentHex) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .testTag("custom_color_picker"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = if (enabled) "Custom color" else "Custom color (paused while matching album art)",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.inkSecondary
+        )
+
+        // Interactive 2D Saturation / Value gradient pad
+        val huePureColor = remember(hue) { Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 1f, 1f))) }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(148.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .border(1.dp, palette.glassBorderMid, RoundedCornerShape(18.dp))
+                .testTag("color_picker_sv_pad")
+                .then(
+                    if (enabled) {
+                        Modifier
+                            .pointerInput(hue) {
+                                detectTapGestures { pos ->
+                                    val newSat = (pos.x / size.width).coerceIn(0f, 1f)
+                                    val newVal = (1f - pos.y / size.height).coerceIn(0.08f, 1f)
+                                    sat = newSat
+                                    value = newVal
+                                    onColorChanged(android.graphics.Color.HSVToColor(floatArrayOf(hue, newSat, newVal)))
+                                }
+                            }
+                            .pointerInput(hue) {
+                                detectDragGestures { change, _ ->
+                                    change.consume()
+                                    val newSat = (change.position.x / size.width).coerceIn(0f, 1f)
+                                    val newVal = (1f - change.position.y / size.height).coerceIn(0.08f, 1f)
+                                    sat = newSat
+                                    value = newVal
+                                    onColorChanged(android.graphics.Color.HSVToColor(floatArrayOf(hue, newSat, newVal)))
+                                }
+                            }
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            drawRect(brush = Brush.horizontalGradient(listOf(Color.White, huePureColor)))
+            drawRect(brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
+            val tx = sat * size.width
+            val ty = (1f - value) * size.height
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.4f),
+                radius = 10.dp.toPx(),
+                center = Offset(tx, ty),
+                style = Stroke(width = 3.dp.toPx())
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 8.5.dp.toPx(),
+                center = Offset(tx, ty),
+                style = Stroke(width = 2.dp.toPx())
+            )
+        }
+
+        // Interactive Rainbow Hue spectrum bar
+        val rainbow = remember {
+            listOf(
+                Color.Red,
+                Color.Yellow,
+                Color.Green,
+                Color.Cyan,
+                Color.Blue,
+                Color.Magenta,
+                Color.Red
+            )
+        }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .clip(RoundedCornerShape(50))
+                .border(1.dp, palette.glassBorderMid, RoundedCornerShape(50))
+                .testTag("color_picker_hue_bar")
+                .then(
+                    if (enabled) {
+                        Modifier
+                            .pointerInput(sat, value) {
+                                detectTapGestures { pos ->
+                                    val newHue = ((pos.x / size.width).coerceIn(0f, 1f) * 360f).coerceIn(0f, 359.9f)
+                                    hue = newHue
+                                    onColorChanged(android.graphics.Color.HSVToColor(floatArrayOf(newHue, sat, value)))
+                                }
+                            }
+                            .pointerInput(sat, value) {
+                                detectDragGestures { change, _ ->
+                                    change.consume()
+                                    val newHue = ((change.position.x / size.width).coerceIn(0f, 1f) * 360f).coerceIn(0f, 359.9f)
+                                    hue = newHue
+                                    onColorChanged(android.graphics.Color.HSVToColor(floatArrayOf(newHue, sat, value)))
+                                }
+                            }
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            drawRect(brush = Brush.horizontalGradient(rainbow))
+            val hx = (hue / 360f) * size.width
+            drawCircle(
+                color = Color.White,
+                radius = 10.dp.toPx(),
+                center = Offset(hx.coerceIn(10.dp.toPx(), size.width - 10.dp.toPx()), size.height * 0.5f),
+                style = Stroke(width = 2.6.dp.toPx())
+            )
+        }
+
+        // Live preview swatch + HEX input + Reset to Champagne Gold
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, value))))
+                    .border(1.5.dp, palette.glassBorderTop, CircleShape)
+            )
+            OutlinedTextField(
+                value = hexInput,
+                onValueChange = { raw ->
+                    val cleaned = raw.trim().uppercase().take(7)
+                    hexInput = cleaned
+                    if (enabled && cleaned.matches(Regex("^#[0-9A-F]{6}$"))) {
+                        runCatching { android.graphics.Color.parseColor(cleaned) }.getOrNull()?.let { parsed ->
+                            val hsv = FloatArray(3)
+                            android.graphics.Color.colorToHSV(parsed, hsv)
+                            hue = hsv[0]
+                            sat = hsv[1]
+                            value = hsv[2]
+                            onColorChanged(parsed)
+                        }
+                    }
+                },
+                enabled = enabled,
+                singleLine = true,
+                label = { Text("HEX", style = MaterialTheme.typography.labelSmall) },
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.primary,
+                    unfocusedBorderColor = palette.glassBorderMid,
+                    focusedTextColor = palette.ink,
+                    unfocusedTextColor = palette.ink
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("color_picker_hex_input")
+            )
+            IconButton(
+                onClick = onResetDefault,
+                modifier = Modifier.testTag("color_picker_reset_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = "Reset to Champagne Gold",
+                    tint = palette.inkSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
@@ -772,8 +922,8 @@ private fun SettingsCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
                 text = title.uppercase(),

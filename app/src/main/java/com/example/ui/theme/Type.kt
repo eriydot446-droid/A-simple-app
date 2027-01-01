@@ -33,53 +33,53 @@ val Typography = Typography(
     displayLarge = TextStyle(
         fontFamily = DisplaySerifFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 40.sp,
-        lineHeight = 46.sp,
+        fontSize = 36.sp,
+        lineHeight = 42.sp,
         letterSpacing = (-0.2).sp,
         color = CharcoalInk
     ),
     displayMedium = TextStyle(
         fontFamily = DisplaySerifFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 34.sp,
-        lineHeight = 40.sp,
+        fontSize = 30.sp,
+        lineHeight = 36.sp,
         letterSpacing = 0.sp,
         color = CharcoalInk
     ),
     headlineLarge = TextStyle(
         fontFamily = EditorialSerifFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 31.sp,
-        lineHeight = 36.sp,
+        fontSize = 27.sp,
+        lineHeight = 33.sp,
         letterSpacing = 0.sp,
         color = CharcoalInk
     ),
     headlineMedium = TextStyle(
         fontFamily = EditorialSerifFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
+        fontSize = 23.sp,
+        lineHeight = 29.sp,
         color = CharcoalInk
     ),
     headlineSmall = TextStyle(
         fontFamily = EditorialSerifFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
         color = CharcoalInk
     ),
     titleLarge = TextStyle(
         fontFamily = EditorialSerifFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 23.sp,
-        lineHeight = 28.sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
         color = CharcoalInk
     ),
     titleMedium = TextStyle(
         fontFamily = CleanSansFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
+        fontSize = 15.5.sp,
+        lineHeight = 21.sp,
         letterSpacing = 0.1.sp,
         color = CharcoalInk
     ),
@@ -87,15 +87,15 @@ val Typography = Typography(
         fontFamily = CleanSansFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 14.sp,
-        lineHeight = 20.sp,
+        lineHeight = 19.sp,
         letterSpacing = 0.1.sp,
         color = CharcoalInk
     ),
     bodyLarge = TextStyle(
         fontFamily = CleanSansFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
+        fontSize = 14.5.sp,
+        lineHeight = 21.sp,
         color = WarmSlate
     ),
     bodyMedium = TextStyle(
@@ -115,9 +115,9 @@ val Typography = Typography(
     labelLarge = TextStyle(
         fontFamily = CleanSansFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
+        fontSize = 13.5.sp,
         lineHeight = 18.sp,
-        letterSpacing = 0.25.sp,
+        letterSpacing = 0.2.sp,
         color = CharcoalInk
     ),
     labelMedium = TextStyle(
@@ -125,12 +125,12 @@ val Typography = Typography(
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.35.sp,
+        letterSpacing = 0.3.sp,
         color = WarmSlate
     ),
     labelSmall = TextStyle(
         fontFamily = CleanSansFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp,
         letterSpacing = 0.5.sp,

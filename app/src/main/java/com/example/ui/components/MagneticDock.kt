@@ -109,7 +109,7 @@ fun MagneticDock(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         GlassCapsule(
@@ -433,7 +433,7 @@ fun MiniPlayerGlassCapsule(
         modifier = modifier
             .widthIn(max = 460.dp)
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
+            .padding(horizontal = 20.dp)
             .graphicsLayer {
                 translationX = swipeX.value
                 translationY = swipeY.value
@@ -530,7 +530,7 @@ fun MiniPlayerGlassCapsule(
                     Text(
                         text = media.artist,
                         style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted,
+                        color = palette.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

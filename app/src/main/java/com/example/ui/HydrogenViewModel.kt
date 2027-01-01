@@ -33,6 +33,7 @@ import com.example.data.HydrogenDatabase
 import com.example.data.HydrogenTab
 import com.example.data.LibraryFilter
 import com.example.data.LibrarySortMode
+import com.example.data.LoopMode
 import com.example.data.LyricsParser
 import com.example.data.LyricLine
 import com.example.data.MediaBookmarkEntity
@@ -135,8 +136,8 @@ data class HydrogenUiState(
     val isSleepFadingOut: Boolean = false,
     val audioQuality: AudioQualityInfo? = null,
     val eqBands: List<EqBandInfo> = emptyList(),
-    val abLoopStartMs: Long? = null,
-    val abLoopEndMs: Long? = null,
+    val showLoopSheet: Boolean = false,
+    val loopOneCompletedCount: Int = 0,
     val videoOrientationLock: OrientationLockMode = OrientationLockMode.AUTO,
     val isHoldSpeedBoostActive: Boolean = false,
     val availableAudioTracks: List<MediaTrackInfo> = emptyList(),
@@ -154,6 +155,12 @@ data class HydrogenUiState(
 
     val videoItems: List<MediaItemEntity>
         get() = allMedia.filter { it.isVideo }
+
+    val resolvedLoopTracks: List<MediaItemEntity>
+        get() {
+            val byId = audioItems.associateBy { it.id }
+            return settings.loopTrackIds.mapNotNull { byId[it] }
+        }
 
     val continueItem: MediaItemEntity?
         get() = activeMedia
@@ -378,6 +385,9 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
     private var lastSaveWallMs = 0L
     private var lastPaletteArtworkPath: String? = null
     private var lastLyricsTrackId: Long? = null
+    private val loopRandomBag = mutableListOf<Long>()
+    private val loopPreviousStack = mutableListOf<Long>()
+    private var lastRandomReshuffleAtMs = 0L
     private var pendingPlayRequest: Pair<MediaItemEntity, List<MediaItemEntity>>? = null
     private var autoCrossfadeTriggeredForId: Long? = null
 
@@ -413,6 +423,39 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
 
             val mediaId = mediaItem?.mediaId?.toLongOrNull() ?: return
             val matched = _uiState.value.allMedia.firstOrNull { it.id == mediaId } ?: return
+
+            // Enforce repeat-count limit (2x, 3x, 5x) for "This Song" loop mode
+            if (
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT &&
+                !matched.isVideo &&
+                state.settings.activeLoopMode == LoopMode.ONE &&
+                state.settings.loopRepeatLimit > 0
+            ) {
+                val nextCount = state.loopOneCompletedCount + 1
+                if (nextCount >= state.settings.loopRepeatLimit) {
+                    val limit = state.settings.loopRepeatLimit
+                    _uiState.update { it.copy(loopOneCompletedCount = 0) }
+                    viewModelScope.launch {
+                        repository.updateSettings {
+                            it.copy(
+                                loopMode = LoopMode.OFF.name,
+                                repeatMode = RepeatModeState.OFF.name
+                            )
+                        }
+                    }
+                    _controller?.repeatMode = Player.REPEAT_MODE_OFF
+                    showTransientNotice("Finished ${limit}× song loop")
+                    val ctrl = _controller
+                    if (ctrl != null && ctrl.hasNextMediaItem()) {
+                        ctrl.seekToNextMediaItem()
+                        ctrl.play()
+                    }
+                    return
+                } else {
+                    _uiState.update { it.copy(loopOneCompletedCount = nextCount) }
+                }
+            }
+
             if (
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                 matched.isVideo &&
@@ -421,6 +464,14 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                 _controller?.pause()
                 return
             }
+
+            // Reset single-track loop counter when moving to a different track
+            val trackChanged = state.activeMedia?.id != matched.id
+            if (trackChanged && state.activeMedia != null) {
+                loopPreviousStack.add(state.activeMedia.id)
+                if (loopPreviousStack.size > 40) loopPreviousStack.removeAt(0)
+            }
+
             autoCrossfadeTriggeredForId = null
             val curPos = _controller?.currentPosition?.coerceAtLeast(0L) ?: 0L
             _positionFlow.value = curPos
@@ -429,8 +480,7 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                     activeMedia = matched,
                     durationMs = matched.durationMs.coerceAtLeast(_controller?.duration?.coerceAtLeast(0L) ?: 0L),
                     positionMs = curPos,
-                    abLoopStartMs = null,
-                    abLoopEndMs = null,
+                    loopOneCompletedCount = if (trackChanged) 0 else it.loopOneCompletedCount,
                     externalSubtitleUri = null
                 )
             }
@@ -440,6 +490,23 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
             pushWidgetUpdate()
             viewModelScope.launch {
                 repository.recordPlaybackStart(matched.id, 0L)
+            }
+
+            // Reshuffle the upcoming bag silently when auto-advancing to the last item in a random loop
+            val ctrl = _controller
+            val mode = state.settings.activeLoopMode
+            val nowMs = System.currentTimeMillis()
+            if (
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                !matched.isVideo &&
+                mode.isRandom &&
+                ctrl != null &&
+                ctrl.mediaItemCount >= 2 &&
+                ctrl.currentMediaItemIndex >= ctrl.mediaItemCount - 1 &&
+                nowMs - lastRandomReshuffleAtMs > 2000L
+            ) {
+                lastRandomReshuffleAtMs = nowMs
+                reshuffleUpcomingInController(ctrl, matched)
             }
         }
 
@@ -644,18 +711,8 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
                             repository.savePosition(id, pos)
                         }
                     }
-                    // A-B loop enforcement
-                    val snapState = _uiState.value
-                    val loopA = snapState.abLoopStartMs
-                    val loopB = snapState.abLoopEndMs
-                    if (loopA != null && loopB != null && loopB > loopA + 300L && pos >= loopB) {
-                        ctrl.seekTo(loopA)
-                        lastEmittedPos = loopA
-                        lastUiSecond = loopA / 1000L
-                        _positionFlow.value = loopA
-                        _uiState.update { it.copy(positionMs = loopA) }
-                    }
                     // Automatic pre-end crossfade for audio tracks
+                    val snapState = _uiState.value
                     val active = snapState.activeMedia
                     val xfade = snapState.settings.crossfadeMs
                     if (
@@ -736,11 +793,24 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
 
     private fun applySettingsToController(settings: PlayerSettingsEntity) {
         val ctrl = _controller ?: return
-        ctrl.shuffleModeEnabled = settings.shuffleEnabled
-        ctrl.repeatMode = when (settings.repeatState) {
-            RepeatModeState.OFF -> Player.REPEAT_MODE_OFF
-            RepeatModeState.ALL -> Player.REPEAT_MODE_ALL
-            RepeatModeState.ONE -> Player.REPEAT_MODE_ONE
+        val mode = settings.activeLoopMode
+        when (mode) {
+            LoopMode.ONE -> {
+                ctrl.shuffleModeEnabled = false
+                ctrl.repeatMode = Player.REPEAT_MODE_ONE
+            }
+            LoopMode.SELECTED_ORDER, LoopMode.ALL_RANDOM, LoopMode.SELECTED_RANDOM -> {
+                ctrl.shuffleModeEnabled = false
+                ctrl.repeatMode = Player.REPEAT_MODE_ALL
+            }
+            LoopMode.OFF -> {
+                ctrl.shuffleModeEnabled = settings.shuffleEnabled
+                ctrl.repeatMode = when (settings.repeatState) {
+                    RepeatModeState.OFF -> Player.REPEAT_MODE_OFF
+                    RepeatModeState.ALL -> Player.REPEAT_MODE_ALL
+                    RepeatModeState.ONE -> Player.REPEAT_MODE_ONE
+                }
+            }
         }
         applySpeedForActive(settings, _uiState.value.activeMedia)
     }
@@ -1193,6 +1263,25 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
 
     fun skipNext() {
         val ctrl = _controller ?: return
+        val state = _uiState.value
+        val active = state.activeMedia
+        val mode = state.settings.activeLoopMode
+        if (active != null && !active.isVideo && mode != LoopMode.OFF && mode != LoopMode.ONE) {
+            val pool = resolveLoopPool(state, mode)
+            if (pool.size >= 2) {
+                val target = if (mode.isRandom) {
+                    val nextId = nextFromRandomBag(pool.map { it.id }, active.id)
+                    pool.firstOrNull { it.id == nextId } ?: pool.first()
+                } else {
+                    val idx = pool.indexOfFirst { it.id == active.id }
+                    pool[(idx + 1).coerceAtLeast(0) % pool.size]
+                }
+                loopPreviousStack.add(active.id)
+                if (loopPreviousStack.size > 40) loopPreviousStack.removeAt(0)
+                playTrackInsideLoop(ctrl, target, pool, mode.isRandom)
+                return
+            }
+        }
         if (ctrl.hasNextMediaItem()) {
             ctrl.seekToNextMediaItem()
             ctrl.volume = 1f
@@ -1204,13 +1293,127 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         val ctrl = _controller ?: return
         if (ctrl.currentPosition > 3500L) {
             ctrl.seekTo(0L)
-        } else if (ctrl.hasPreviousMediaItem()) {
+            return
+        }
+        val state = _uiState.value
+        val active = state.activeMedia
+        val mode = state.settings.activeLoopMode
+        if (active != null && !active.isVideo && mode != LoopMode.OFF && mode != LoopMode.ONE) {
+            val pool = resolveLoopPool(state, mode)
+            if (pool.size >= 2) {
+                if (mode.isRandom && loopPreviousStack.isNotEmpty()) {
+                    val prevId = loopPreviousStack.removeAt(loopPreviousStack.lastIndex)
+                    val prev = pool.firstOrNull { it.id == prevId }
+                    if (prev != null && prev.id != active.id) {
+                        playTrackInsideLoop(ctrl, prev, pool, isRandom = true)
+                        return
+                    }
+                } else if (mode == LoopMode.SELECTED_ORDER) {
+                    val idx = pool.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
+                    val prev = pool[(idx - 1 + pool.size) % pool.size]
+                    playTrackInsideLoop(ctrl, prev, pool, isRandom = false)
+                    return
+                }
+            }
+        }
+        if (ctrl.hasPreviousMediaItem()) {
             ctrl.seekToPreviousMediaItem()
             ctrl.volume = 1f
             ctrl.play()
         } else {
             ctrl.seekTo(0L)
         }
+    }
+
+    private fun resolveLoopPool(state: HydrogenUiState, mode: LoopMode): List<MediaItemEntity> {
+        return when (mode) {
+            LoopMode.ALL_RANDOM -> state.audioItems
+            LoopMode.SELECTED_ORDER, LoopMode.SELECTED_RANDOM -> state.resolvedLoopTracks
+            else -> emptyList()
+        }
+    }
+
+    private fun nextFromRandomBag(poolIds: List<Long>, excludeId: Long?): Long? {
+        if (poolIds.isEmpty()) return null
+        if (poolIds.size == 1) return poolIds.first()
+        val allowed = poolIds.toSet()
+        loopRandomBag.retainAll { it in allowed && it != excludeId }
+        if (loopRandomBag.isEmpty()) {
+            val fresh = poolIds.shuffled().toMutableList()
+            if (fresh.firstOrNull() == excludeId) {
+                val swapIdx = fresh.indexOfFirst { it != excludeId }.coerceAtLeast(1)
+                val tmp = fresh[0]
+                fresh[0] = fresh[swapIdx]
+                fresh[swapIdx] = tmp
+            }
+            loopRandomBag.addAll(fresh)
+        }
+        return loopRandomBag.removeAt(0)
+    }
+
+    private fun playTrackInsideLoop(
+        ctrl: MediaController,
+        target: MediaItemEntity,
+        pool: List<MediaItemEntity>,
+        isRandom: Boolean
+    ) {
+        val currentIdxInCtrl = (0 until ctrl.mediaItemCount).firstOrNull { i ->
+            ctrl.getMediaItemAt(i).mediaId.toLongOrNull() == target.id
+        }
+        val expectedIds = pool.map { it.id }.toSet()
+        val ctrlIds = (0 until ctrl.mediaItemCount).mapNotNull { ctrl.getMediaItemAt(it).mediaId.toLongOrNull() }.toSet()
+        if (currentIdxInCtrl != null && ctrlIds == expectedIds) {
+            ctrl.seekTo(currentIdxInCtrl, 0L)
+            ctrl.volume = 1f
+            ctrl.play()
+            return
+        }
+        val ordered = if (isRandom) {
+            listOf(target) + pool.filter { it.id != target.id }.shuffled()
+        } else {
+            pool
+        }
+        applyLoopQueueToController(ctrl, ordered, target.id, keepPosition = false)
+    }
+
+    private fun applyLoopQueueToController(
+        ctrl: MediaController,
+        orderedQueue: List<MediaItemEntity>,
+        activeId: Long,
+        keepPosition: Boolean
+    ) {
+        if (orderedQueue.isEmpty()) return
+        val startIdx = orderedQueue.indexOfFirst { it.id == activeId }.coerceAtLeast(0)
+        val resumePos = if (keepPosition) ctrl.currentPosition.coerceAtLeast(0L) else 0L
+        val wasPlaying = ctrl.isPlaying
+        val items = orderedQueue.map { it.toMedia3Item() }
+        ctrl.setMediaItems(items, startIdx, resumePos)
+        ctrl.repeatMode = Player.REPEAT_MODE_ALL
+        ctrl.shuffleModeEnabled = false
+        ctrl.prepare()
+        if (wasPlaying || !keepPosition) {
+            ctrl.volume = 1f
+            ctrl.play()
+        }
+        _uiState.update { it.copy(queue = orderedQueue) }
+    }
+
+    private fun reshuffleUpcomingInController(ctrl: MediaController, current: MediaItemEntity) {
+        val state = _uiState.value
+        val mode = state.settings.activeLoopMode
+        val pool = resolveLoopPool(state, mode)
+        if (pool.size < 2) return
+        val currentIdx = ctrl.currentMediaItemIndex
+        val freshOrder = pool.filter { it.id != current.id }.shuffled()
+        // Remove items before current (so queue stays compact and fresh) and append newly shuffled round
+        if (currentIdx > 0) {
+            ctrl.removeMediaItems(0, currentIdx)
+        }
+        if (ctrl.mediaItemCount > 1) {
+            ctrl.removeMediaItems(1, ctrl.mediaItemCount)
+        }
+        ctrl.addMediaItems(freshOrder.map { it.toMedia3Item() })
+        _uiState.update { it.copy(queue = listOf(current) + freshOrder) }
     }
 
     // Sleep timer with configurable gentle smoothstep volume fade-out
@@ -1309,17 +1512,171 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun cycleRepeatMode() {
-        viewModelScope.launch {
-            repository.updateSettings { current ->
-                val next = when (current.repeatState) {
-                    RepeatModeState.OFF -> RepeatModeState.ALL
-                    RepeatModeState.ALL -> RepeatModeState.ONE
-                    RepeatModeState.ONE -> RepeatModeState.OFF
-                }
-                current.copy(repeatMode = next.name)
+    fun setShowLoopSheet(show: Boolean) {
+        _uiState.update { it.copy(showLoopSheet = show) }
+    }
+
+    fun toggleLoopActive() {
+        val current = _uiState.value.settings
+        val mode = current.activeLoopMode
+        if (mode != LoopMode.OFF) {
+            setLoopMode(LoopMode.OFF)
+        } else {
+            val remembered = current.rememberedLoopMode
+            if (remembered.isSelectedLoop && _uiState.value.resolvedLoopTracks.size < 2) {
+                setShowLoopSheet(true)
+                showTransientNotice("Pick at least 2 songs to start looping")
+            } else {
+                setLoopMode(remembered)
             }
         }
+    }
+
+    fun setLoopMode(
+        mode: LoopMode,
+        trackIds: List<Long>? = null,
+        startPlaybackIfNeeded: Boolean = false
+    ) {
+        val state = _uiState.value
+        val validAudioIds = state.audioItems.map { it.id }.toSet()
+        val chosenIds = (trackIds ?: state.settings.loopTrackIds)
+            .filter { it in validAudioIds }
+            .distinct()
+
+        if (mode.isSelectedLoop && chosenIds.size < 2) {
+            showTransientNotice("Select at least 2 songs to loop")
+            return
+        }
+
+        val mappedRepeat = when (mode) {
+            LoopMode.OFF -> RepeatModeState.OFF
+            LoopMode.ONE -> RepeatModeState.ONE
+            LoopMode.SELECTED_ORDER, LoopMode.ALL_RANDOM, LoopMode.SELECTED_RANDOM -> RepeatModeState.ALL
+        }
+
+        loopRandomBag.clear()
+        loopPreviousStack.clear()
+        _uiState.update { it.copy(loopOneCompletedCount = 0) }
+
+        viewModelScope.launch {
+            repository.updateSettings { s ->
+                s.copy(
+                    loopMode = mode.name,
+                    lastActiveLoopMode = if (mode != LoopMode.OFF) mode.name else s.lastActiveLoopMode,
+                    loopTrackIdsCsv = if (trackIds != null) chosenIds.joinToString(",") else s.loopTrackIdsCsv,
+                    repeatMode = mappedRepeat.name,
+                    shuffleEnabled = if (mode == LoopMode.OFF) false else mode.isRandom
+                )
+            }
+        }
+
+        val ctrl = _controller
+        val active = state.activeMedia
+        val byId = state.audioItems.associateBy { it.id }
+        val pool = when (mode) {
+            LoopMode.ALL_RANDOM -> state.audioItems
+            LoopMode.SELECTED_ORDER, LoopMode.SELECTED_RANDOM -> chosenIds.mapNotNull { byId[it] }
+            else -> emptyList()
+        }
+
+        if (ctrl != null && (mode == LoopMode.ALL_RANDOM || mode.isSelectedLoop) && pool.size >= 2) {
+            val activeInPool = active != null && !active.isVideo && pool.any { it.id == active.id }
+            val startTrack = if (activeInPool) active!! else pool.let { if (mode.isRandom) it.random() else it.first() }
+            if (activeInPool || startPlaybackIfNeeded) {
+                val ordered = if (mode.isRandom) {
+                    listOf(startTrack) + pool.filter { it.id != startTrack.id }.shuffled()
+                } else {
+                    pool
+                }
+                applyLoopQueueToController(
+                    ctrl = ctrl,
+                    orderedQueue = ordered,
+                    activeId = startTrack.id,
+                    keepPosition = activeInPool
+                )
+                if (!activeInPool && startPlaybackIfNeeded) {
+                    _uiState.update { it.copy(currentTab = HydrogenTab.MUSIC, activeMedia = startTrack) }
+                    loadArtworkAccentAndLyrics(startTrack)
+                }
+            }
+        } else if (ctrl != null) {
+            ctrl.repeatMode = when (mappedRepeat) {
+                RepeatModeState.OFF -> Player.REPEAT_MODE_OFF
+                RepeatModeState.ALL -> Player.REPEAT_MODE_ALL
+                RepeatModeState.ONE -> Player.REPEAT_MODE_ONE
+            }
+            ctrl.shuffleModeEnabled = false
+        }
+
+        val notice = when (mode) {
+            LoopMode.OFF -> "Loop turned off"
+            LoopMode.ONE -> {
+                val lim = state.settings.loopRepeatLimit
+                if (lim > 0) "Looping this song (${lim}×)" else "Looping this song"
+            }
+            LoopMode.SELECTED_ORDER -> "Looping ${pool.size} songs in order"
+            LoopMode.ALL_RANDOM -> "Looping all ${pool.size} songs randomly"
+            LoopMode.SELECTED_RANDOM -> "Looping ${pool.size} songs randomly"
+        }
+        showTransientNotice(notice)
+    }
+
+    fun setLoopTrackIds(trackIds: List<Long>) {
+        val valid = _uiState.value.audioItems.map { it.id }.toSet()
+        val clean = trackIds.filter { it in valid }.distinct()
+        loopRandomBag.clear()
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(loopTrackIdsCsv = clean.joinToString(",")) }
+        }
+    }
+
+    fun addTrackToLoop(track: MediaItemEntity) {
+        if (track.isVideo) return
+        val state = _uiState.value
+        val existing = state.settings.loopTrackIds.toMutableList()
+        if (existing.isEmpty()) {
+            state.activeMedia?.takeIf { !it.isVideo && it.id != track.id }?.let { active ->
+                existing.add(active.id)
+            }
+        }
+        if (track.id !in existing) {
+            existing.add(track.id)
+        }
+        val mode = state.settings.activeLoopMode
+        if (mode.isSelectedLoop && existing.size >= 2) {
+            setLoopMode(mode, existing, startPlaybackIfNeeded = false)
+        } else {
+            setLoopTrackIds(existing)
+            showTransientNotice("Added to Loop (${existing.size} songs)")
+        }
+    }
+
+    fun setLoopRepeatLimit(limit: Int) {
+        val clean = limit.coerceIn(0, 5)
+        _uiState.update { it.copy(loopOneCompletedCount = 0) }
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(loopRepeatLimit = clean) }
+        }
+        showTransientNotice(if (clean == 0) "Repeat set to endless (∞)" else "Will repeat this song ${clean}×")
+    }
+
+    fun saveLoopAsPlaylist(name: String, trackIds: List<Long>) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || trackIds.isEmpty()) return
+        val byId = _uiState.value.audioItems.associateBy { it.id }
+        val tracks = trackIds.mapNotNull { byId[it] }
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val pid = repository.createPlaylist(trimmed)
+            if (pid > 0L) {
+                tracks.forEach { repository.addTrackToPlaylist(pid, it.id) }
+                showTransientNotice("Saved \"$trimmed\" (${tracks.size} songs)")
+            }
+        }
+    }
+
+    fun cycleRepeatMode() {
+        toggleLoopActive()
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -1406,16 +1763,30 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setCustomAccentArgb(argb: Int?) {
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(
+                    customAccentArgb = argb,
+                    matchAlbumArtColor = false
+                )
+            }
+        }
+    }
+
+    fun toggleMatchAlbumArtColor() {
+        val next = !_uiState.value.settings.matchAlbumArtColor
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(matchAlbumArtColor = next) }
+        }
+    }
+
     fun setAppIconStyle(style: AppIconStyle) {
         AppIconSwitcher.apply(getApplication(), style)
         viewModelScope.launch {
             repository.updateSettings { it.copy(appIconStyle = style.name) }
         }
         showTransientNotice("App icon updated to ${style.label}")
-    }
-
-    fun replayOpeningAnimation() {
-        _uiState.update { it.copy(showSettingsSheet = false, hasPlayedOpening = false) }
     }
 
     fun setEqPreset(preset: EqPreset) {
@@ -1665,34 +2036,6 @@ class HydrogenViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repository.updateSettings { it.copy(subtitleOffsetMs = 0L) }
         }
-    }
-
-    fun toggleAbLoopPoint() {
-        val pos = _positionFlow.value
-        val a = _uiState.value.abLoopStartMs
-        val b = _uiState.value.abLoopEndMs
-        when {
-            a == null -> {
-                _uiState.update { it.copy(abLoopStartMs = pos, abLoopEndMs = null) }
-                showTransientNotice("Loop A set at ${formatDuration(pos)}")
-            }
-            b == null -> {
-                if (pos > a + 500L) {
-                    _uiState.update { it.copy(abLoopEndMs = pos) }
-                    showTransientNotice("Looping ${formatDuration(a)} – ${formatDuration(pos)}")
-                } else {
-                    showTransientNotice("Move further ahead to set point B")
-                }
-            }
-            else -> {
-                clearAbLoop()
-            }
-        }
-    }
-
-    fun clearAbLoop() {
-        _uiState.update { it.copy(abLoopStartMs = null, abLoopEndMs = null) }
-        showTransientNotice("A–B loop cleared")
     }
 
     fun setMinAudioDurationMs(durationMs: Long) {

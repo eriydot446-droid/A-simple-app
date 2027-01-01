@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.os.Build
 import android.view.RoundedCorner
+import android.view.View
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -28,6 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -86,6 +89,7 @@ import com.example.ui.theme.VioletHighlight
 import com.example.ui.theme.VioletPrimary
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -542,13 +546,15 @@ data class DisplayCornerRadii(
 fun rememberDisplayCornerRadii(fallbackDp: Dp = 28.dp): DisplayCornerRadii {
     val view = LocalView.current
     val fallbackPx = with(LocalDensity.current) { fallbackDp.toPx() }
-    return remember(view, fallbackPx) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+
+    fun readCurrentRadii(): DisplayCornerRadii {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val insets = view.rootWindowInsets
-            val tl = insets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.takeIf { it > 0 }?.toFloat()
-            val tr = insets?.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.takeIf { it > 0 }?.toFloat()
-            val br = insets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.takeIf { it > 0 }?.toFloat()
-            val bl = insets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.takeIf { it > 0 }?.toFloat()
+            // Distinguish null (unavailable) from explicit 0 (square display/emulator)
+            val tl = insets?.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat()
+            val tr = insets?.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat()
+            val br = insets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat()
+            val bl = insets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat()
             DisplayCornerRadii(
                 topLeftPx = tl ?: fallbackPx,
                 topRightPx = tr ?: fallbackPx,
@@ -559,6 +565,21 @@ fun rememberDisplayCornerRadii(fallbackDp: Dp = 28.dp): DisplayCornerRadii {
             DisplayCornerRadii(fallbackPx, fallbackPx, fallbackPx, fallbackPx)
         }
     }
+
+    var radii by remember(view, fallbackPx) { mutableStateOf(readCurrentRadii()) }
+
+    DisposableEffect(view, fallbackPx) {
+        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val updated = readCurrentRadii()
+            if (updated != radii) radii = updated
+        }
+        view.addOnLayoutChangeListener(listener)
+        val updatedNow = readCurrentRadii()
+        if (updatedNow != radii) radii = updatedNow
+        onDispose { view.removeOnLayoutChangeListener(listener) }
+    }
+
+    return radii
 }
 
 private data class VisualizerColorTriplet(
@@ -591,15 +612,13 @@ fun InnerEdgeBassVisualizer(
     energy: Float,
     enabled: Boolean,
     intensityPreset: EdgeLightIntensity = EdgeLightIntensity.BALANCED,
-    colorMode: VisualizerColorMode = VisualizerColorMode.VIOLET,
+    colorMode: VisualizerColorMode = VisualizerColorMode.THEME,
     isPlaying: Boolean = true,
     modifier: Modifier = Modifier,
     energyFlow: StateFlow<Float>? = null
 ) {
+    val palette = LocalHydrogenPalette.current
     val reducedMotion = rememberReducedMotion()
-    val corners = rememberDisplayCornerRadii(fallbackDp = 28.dp)
-    val colors = rememberVisualizerColorTriplet(colorMode)
-    val reusablePath = remember { Path() }
 
     val liveEnergy = if (energyFlow != null) {
         val observed by energyFlow.collectAsStateWithLifecycle()
@@ -609,41 +628,44 @@ fun InnerEdgeBassVisualizer(
     }
 
     val rawTarget = if (enabled && isPlaying) liveEnergy.coerceIn(0f, 1f) else 0f
-    // Fast attack on bass kicks, silky smooth exponential fade-out when quiet or paused
+    // Track previous target so fast attack runs only on rising bass kicks and silky decay runs on drops
+    val prevTargetRef = remember { mutableFloatStateOf(0f) }
+    val isAttacking = rawTarget > prevTargetRef.floatValue
+    SideEffect { prevTargetRef.floatValue = rawTarget }
+
     val smoothEnergy by animateFloatAsState(
         targetValue = rawTarget,
-        animationSpec = if (rawTarget > liveEnergy * 0.5f) {
-            spring(dampingRatio = 0.84f, stiffness = 380f)
+        animationSpec = if (isAttacking) {
+            spring(dampingRatio = 0.76f, stiffness = 310f)
         } else {
-            tween(durationMillis = 360)
+            tween(durationMillis = 420, easing = LinearEasing)
         },
-        label = "inner_edge_bass_energy"
+        label = "horizon_dual_pulse_energy"
     )
 
     val phaseState = rememberAnimatedWavePhase(
-        active = enabled && isPlaying && !reducedMotion && smoothEnergy > 0.012f,
-        durationMs = 4600,
-        label = "inner_edge_purple_phase"
+        active = enabled && isPlaying && !reducedMotion,
+        durationMs = 6400,
+        label = "horizon_dual_pulse_phase"
     )
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        if (!enabled || smoothEnergy <= 0.008f) return@Canvas
-        drawInnerEdgePerimeter(
+        if (!enabled) return@Canvas
+        drawHorizonDualPulse(
             energy = smoothEnergy,
             intensityPreset = intensityPreset,
-            corners = corners,
             phaseRad = if (reducedMotion) 0f else phaseState.value,
-            deepColor = colors.deep,
-            primaryColor = colors.primary,
-            highlightColor = colors.highlight,
-            reusablePath = reusablePath
+            deepColor = palette.deepAccent,
+            primaryColor = palette.primary,
+            highlightColor = palette.highlight,
+            isDark = palette.isDark,
+            isPlaying = isPlaying
         )
     }
 }
 
 /**
- * Modifier variant of the strictly-inner rounded-corner bass visualizer.
- * Keeps all drawing strictly inside the display rounded rectangle with no external glow.
+ * Modifier variant of Horizon Dual-Pulse strictly hugging the left/right edges behind foreground content.
  */
 fun Modifier.bassReactiveEdgeLighting(
     energy: Float,
@@ -652,110 +674,130 @@ fun Modifier.bassReactiveEdgeLighting(
     intensityPreset: EdgeLightIntensity = EdgeLightIntensity.BALANCED,
     accentColor: Color = VioletPrimary
 ): Modifier = drawWithContent {
+    if (enabled && energy > 0.004f) {
+        drawHorizonDualPulse(
+            energy = energy.coerceIn(0f, 1f),
+            intensityPreset = intensityPreset,
+            phaseRad = 0f,
+            deepColor = accentColor,
+            primaryColor = accentColor,
+            highlightColor = accentColor,
+            isDark = darkCinema,
+            isPlaying = true
+        )
+    }
     drawContent()
-    if (!enabled || energy <= 0.008f) return@drawWithContent
-    val fallback = 28.dp.toPx()
-    drawInnerEdgePerimeter(
-        energy = energy.coerceIn(0f, 1f),
-        intensityPreset = intensityPreset,
-        corners = DisplayCornerRadii(fallback, fallback, fallback, fallback),
-        phaseRad = 0f,
-        deepColor = VioletDeep,
-        primaryColor = accentColor,
-        highlightColor = VioletHighlight,
-        reusablePath = null
-    )
 }
 
-private fun DrawScope.drawInnerEdgePerimeter(
+private fun DrawScope.drawHorizonDualPulse(
     energy: Float,
     intensityPreset: EdgeLightIntensity,
-    corners: DisplayCornerRadii,
     phaseRad: Float,
     deepColor: Color,
     primaryColor: Color,
     highlightColor: Color,
-    reusablePath: Path?
+    isDark: Boolean,
+    isPlaying: Boolean
 ) {
     val w = size.width
     val h = size.height
     if (w <= 4f || h <= 4f) return
 
-    val scaled = (energy * intensityPreset.multiplier).coerceIn(0f, 1.35f)
-    if (scaled <= 0.008f) return
+    val scaled = (energy * intensityPreset.multiplier).coerceIn(0f, 1.4f)
+    // Gentle resting ambient presence while playing; melts away smoothly when paused/silent
+    val quietBreath = if (isPlaying) 0.16f + 0.06f * sin(phaseRad) else 0f
+    val pulseStrength = (quietBreath + scaled * 0.84f).coerceIn(0f, 1.35f)
+    if (pulseStrength <= 0.01f) return
 
-    // Confine maximum depth strictly along the outer margin so the center is never obstructed
-    val maxRibbonWidth = (10.dp.toPx() + scaled * 13.dp.toPx()).coerceAtMost(size.minDimension * 0.082f)
-    val baseAlpha = (0.14f + scaled * 0.56f).coerceIn(0f, 0.78f)
-    val p1 = 0.5f + 0.5f * sin(phaseRad)
-    val p2 = 0.5f + 0.5f * cos(phaseRad)
+    // Soft vertical drift so the two side horizons feel alive and liquid without distracting
+    val leftCenterY = h * (0.50f + 0.055f * sin(phaseRad))
+    val rightCenterY = h * (0.50f - 0.055f * sin(phaseRad + 0.7f))
 
-    val edgeBrush = Brush.linearGradient(
-        colors = listOf(
-            deepColor.copy(alpha = 0.88f),
-            primaryColor.copy(alpha = 1f),
-            highlightColor.copy(alpha = 0.96f),
-            primaryColor.copy(alpha = 0.82f),
-            deepColor.copy(alpha = 0.90f)
-        ),
-        start = Offset(w * (0.15f + 0.70f * p1), 0f),
-        end = Offset(w * (0.85f - 0.70f * p2), h)
+    val spreadX = (w * (0.28f + scaled * 0.16f)).coerceAtMost(w * 0.48f)
+    val spreadY = (h * (0.34f + scaled * 0.14f)).coerceAtMost(h * 0.56f)
+    val baseAlpha = (if (isDark) 0.24f else 0.19f) * pulseStrength.coerceIn(0f, 1.3f)
+
+    // Wide feathered elliptical bloom from left and right center edges tapering smoothly to top/bottom corners
+    val leftCenter = Offset(0f, leftCenterY)
+    val rightCenter = Offset(w, rightCenterY)
+    val bloomLayers = listOf(
+        Triple(1.00f, 1.00f, 0.34f),
+        Triple(0.72f, 0.82f, 0.48f),
+        Triple(0.46f, 0.62f, 0.68f)
     )
-
-    val uniformRadius = corners.topLeftPx
-    val isSymmetric =
-        corners.topLeftPx == corners.topRightPx &&
-            corners.topLeftPx == corners.bottomRightPx &&
-            corners.topLeftPx == corners.bottomLeftPx
-
-    // Draw 3 inward feathered layers strictly flush inside [0..w, 0..h] with ZERO clipPath stencil
-    val layerCount = 3
-    for (layer in layerCount downTo 1) {
-        val frac = layer.toFloat() / layerCount.toFloat()
-        val strokeW = maxRibbonWidth * frac
-        val inset = strokeW * 0.5f
-        val alphaFactor = when (layer) {
-            3 -> 0.16f
-            2 -> 0.34f
-            else -> 0.88f
+    bloomLayers.forEach { (rxFrac, ryFrac, alphaMul) ->
+        val rx = spreadX * rxFrac
+        val ry = spreadY * ryFrac
+        val layerColor = when (alphaMul) {
+            0.34f -> deepColor
+            0.48f -> primaryColor
+            else -> highlightColor
         }
-        drawInsetStroke(
-            w = w,
-            h = h,
-            inset = inset,
-            strokeW = strokeW,
-            corners = corners,
-            isSymmetric = isSymmetric,
-            uniformRadius = uniformRadius,
-            brush = edgeBrush,
-            alpha = (baseAlpha * alphaFactor).coerceIn(0f, 1f),
-            reusablePath = reusablePath
+        val a = (baseAlpha * alphaMul).coerceIn(0f, 0.58f)
+
+        // Left horizon glow (scaled vertically for silky oval taper)
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(layerColor.copy(alpha = a), layerColor.copy(alpha = a * 0.32f), Color.Transparent),
+                center = leftCenter,
+                radius = maxOf(rx, ry)
+            ),
+            topLeft = Offset(-rx, leftCenterY - ry),
+            size = Size(rx * 2f, ry * 2f)
+        )
+        // Right horizon glow (symmetrical counterpart)
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(layerColor.copy(alpha = a), layerColor.copy(alpha = a * 0.32f), Color.Transparent),
+                center = rightCenter,
+                radius = maxOf(rx, ry)
+            ),
+            topLeft = Offset(w - rx, rightCenterY - ry),
+            size = Size(rx * 2f, ry * 2f)
         )
     }
 
-    // Crisp luminous inner hairline hugging all four inner rounded corners
-    val hairlineWidth = (1.8.dp.toPx() + scaled * 1.4.dp.toPx()).coerceAtMost(3.6.dp.toPx())
-    val pulseWave = 0.82f + 0.18f * sin(phaseRad * 1.5f)
-    val hairlineBrush = Brush.linearGradient(
+    // Ultra-refined inner edge core ribbons strictly flanking the left & right mid-arcs
+    val coreAlpha = (if (isDark) 0.52f else 0.38f) * pulseStrength.coerceIn(0f, 1.1f)
+    val coreHalfH = spreadY * 0.64f
+    val coreStroke = (2.6.dp.toPx() + scaled * 2.2.dp.toPx()).coerceAtMost(5.5.dp.toPx())
+
+    val leftCoreBrush = Brush.verticalGradient(
         colors = listOf(
-            highlightColor.copy(alpha = (baseAlpha * 1.05f * pulseWave).coerceIn(0f, 0.96f)),
-            primaryColor.copy(alpha = (baseAlpha * 0.90f).coerceIn(0f, 0.90f)),
-            highlightColor.copy(alpha = (baseAlpha * (1.05f - pulseWave * 0.18f)).coerceIn(0f, 0.96f))
+            Color.Transparent,
+            primaryColor.copy(alpha = coreAlpha * 0.62f),
+            highlightColor.copy(alpha = coreAlpha),
+            primaryColor.copy(alpha = coreAlpha * 0.62f),
+            Color.Transparent
         ),
-        start = Offset(0f, h * p2),
-        end = Offset(w, h * (1f - p2))
+        startY = leftCenterY - coreHalfH,
+        endY = leftCenterY + coreHalfH
     )
-    drawInsetStroke(
-        w = w,
-        h = h,
-        inset = hairlineWidth * 0.5f,
-        strokeW = hairlineWidth,
-        corners = corners,
-        isSymmetric = isSymmetric,
-        uniformRadius = uniformRadius,
-        brush = hairlineBrush,
-        alpha = 1f,
-        reusablePath = reusablePath
+    drawLine(
+        brush = leftCoreBrush,
+        start = Offset(coreStroke * 0.5f, leftCenterY - coreHalfH),
+        end = Offset(coreStroke * 0.5f, leftCenterY + coreHalfH),
+        strokeWidth = coreStroke,
+        cap = StrokeCap.Round
+    )
+
+    val rightCoreBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.Transparent,
+            primaryColor.copy(alpha = coreAlpha * 0.62f),
+            highlightColor.copy(alpha = coreAlpha),
+            primaryColor.copy(alpha = coreAlpha * 0.62f),
+            Color.Transparent
+        ),
+        startY = rightCenterY - coreHalfH,
+        endY = rightCenterY + coreHalfH
+    )
+    drawLine(
+        brush = rightCoreBrush,
+        start = Offset(w - coreStroke * 0.5f, rightCenterY - coreHalfH),
+        end = Offset(w - coreStroke * 0.5f, rightCenterY + coreHalfH),
+        strokeWidth = coreStroke,
+        cap = StrokeCap.Round
     )
 }
 
@@ -808,8 +850,8 @@ private fun DrawScope.drawInsetStroke(
 }
 
 /**
- * Luxury subtle reactive waveform halo orbiting behind Now Playing album artwork.
- * Kept understated in cream-and-gold harmony so it complements the purple inner-edge visualizer.
+ * Luxury rounded-rectangle reactive halo hugging the Now Playing album artwork contour.
+ * Matches the artwork's exact corner geometry so no circular ring collides with or hides behind corners.
  */
 @Composable
 fun ReactiveWaveformHalo(
@@ -817,6 +859,9 @@ fun ReactiveWaveformHalo(
     isPlaying: Boolean,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    artworkFraction: Float = 0.82f,
+    artworkCornerRadius: Dp = 32.dp,
+    glowEnabled: Boolean = true,
     energyFlow: StateFlow<Float>? = null
 ) {
     val palette = LocalHydrogenPalette.current
@@ -831,94 +876,260 @@ fun ReactiveWaveformHalo(
         energy
     }
 
+    val clampedLive = liveEnergy.coerceIn(0f, 1f)
+    val smoothBass by animateFloatAsState(
+        targetValue = if (isPlaying && !reducedMotion) clampedLive else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 240f),
+        label = "halo_bass_smooth"
+    )
+
     val activity by animateFloatAsState(
-        targetValue = if (isPlaying && !reducedMotion) 1f else 0.12f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 170f),
+        targetValue = if (isPlaying && !reducedMotion) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 180f),
         label = "halo_wave_activity"
     )
 
     val phaseState = rememberAnimatedWavePhase(
-        active = isPlaying && !reducedMotion,
-        durationMs = 6200,
+        active = glowEnabled && isPlaying && !reducedMotion,
+        durationMs = 7400,
         label = "halo_wave_phase"
     )
 
     Canvas(modifier = modifier) {
+        if (!glowEnabled) return@Canvas
+
         val center = Offset(size.width / 2f, size.height / 2f)
-        val maxR = (size.minDimension / 2f).coerceAtLeast(1f)
-        val clampedEnergy = liveEnergy.coerceIn(0f, 1f)
+        val minDim = size.minDimension.coerceAtLeast(1f)
+        val artHalf = minDim * (artworkFraction.coerceIn(0.4f, 0.96f) * 0.5f)
+        val artCornerPx = artworkCornerRadius.toPx().coerceAtMost(artHalf)
+        val maxMargin = (minDim * 0.5f - artHalf).coerceAtLeast(4.dp.toPx())
         val activePhase = if (reducedMotion) 0f else phaseState.value
 
-        // Soft diffused cream-gold aura beneath artwork
-        val auraAlpha = ((if (palette.isDark) 0.18f else 0.14f) + clampedEnergy * 0.12f) * (0.45f + 0.55f * activity)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    accentColor.copy(alpha = auraAlpha),
-                    palette.primary.copy(alpha = auraAlpha * 0.35f),
-                    Color.Transparent
-                ),
-                center = center,
-                radius = maxR * (0.94f + clampedEnergy * 0.05f)
+        // 1. Feathered rounded-rect ambient glow matching the album card silhouette (no hard square cutoff)
+        val ambientStrength = ((if (palette.isDark) 0.28f else 0.18f) + smoothBass * 0.18f) * (0.45f + 0.55f * activity)
+        val glowLayers = 6
+        val maxGlowSpread = (maxMargin * (0.98f + smoothBass * 0.14f)).coerceAtLeast(8.dp.toPx())
+        val glowBrush = Brush.linearGradient(
+            colors = listOf(
+                accentColor.copy(alpha = 0.95f),
+                palette.primary.copy(alpha = 0.78f),
+                palette.highlight.copy(alpha = 0.86f)
             ),
-            radius = maxR * (0.94f + clampedEnergy * 0.05f),
+            start = Offset(
+                center.x - artHalf + artHalf * 0.5f * sin(activePhase),
+                center.y - artHalf
+            ),
+            end = Offset(
+                center.x + artHalf - artHalf * 0.5f * cos(activePhase),
+                center.y + artHalf
+            )
+        )
+        for (i in glowLayers downTo 1) {
+            val t = i.toFloat() / glowLayers.toFloat()
+            val spread = maxGlowSpread * t
+            val strokeW = (maxGlowSpread / glowLayers.toFloat()) * 2.2f
+            val r = (artCornerPx + spread * 0.72f).coerceAtLeast(0f)
+            val half = artHalf + spread * 0.55f
+            val falloff = (1f - t).pow(1.6f)
+            drawRoundRect(
+                brush = glowBrush,
+                topLeft = Offset(center.x - half, center.y - half),
+                size = Size(half * 2f, half * 2f),
+                cornerRadius = CornerRadius(r, r),
+                alpha = (ambientStrength * (0.06f + 0.20f * falloff)).coerceIn(0f, 0.34f),
+                style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+
+        // 2. Two silky rounded-rectangle reactive contour ribbons orbiting evenly outside all 4 corners
+        val innerExpand = (maxMargin * 0.24f) + smoothBass * (maxMargin * 0.14f) * activity
+        val outerExpand = (maxMargin * 0.52f) + smoothBass * (maxMargin * 0.20f) * activity
+        val innerWaveAmp = (maxMargin * (0.03f + smoothBass * 0.08f)) * activity
+        val outerWaveAmp = (maxMargin * (0.05f + smoothBass * 0.11f)) * activity
+
+        buildRoundedRectWavePath(
+            target = innerPath,
+            center = center,
+            halfSize = artHalf + innerExpand,
+            cornerRadius = (artCornerPx + innerExpand * 0.85f).coerceAtMost(artHalf + innerExpand),
+            amplitudePx = innerWaveAmp,
+            phaseRad = activePhase,
+            lobesA = 4,
+            lobesB = 6,
+            samples = 96
+        )
+        buildRoundedRectWavePath(
+            target = outerPath,
+            center = center,
+            halfSize = artHalf + outerExpand,
+            cornerRadius = (artCornerPx + outerExpand * 0.85f).coerceAtMost(artHalf + outerExpand),
+            amplitudePx = outerWaveAmp,
+            phaseRad = -activePhase * 0.85f + 0.9f,
+            lobesA = 3,
+            lobesB = 5,
+            samples = 96
+        )
+
+        val innerAlpha = ((if (palette.isDark) 0.42f else 0.30f) + smoothBass * 0.26f) * (0.38f + 0.62f * activity)
+        val outerAlpha = ((if (palette.isDark) 0.26f else 0.18f) + smoothBass * 0.22f) * (0.28f + 0.72f * activity)
+
+        val ribbonBrush = Brush.sweepGradient(
+            colors = listOf(
+                accentColor.copy(alpha = 0.92f),
+                palette.primary.copy(alpha = 0.42f),
+                palette.highlight.copy(alpha = 0.88f),
+                accentColor.copy(alpha = 0.34f),
+                accentColor.copy(alpha = 0.92f)
+            ),
             center = center
         )
 
-        val samples = 48
-        val baseRingR = maxR * (0.82f + clampedEnergy * 0.032f * activity)
-        val waveAmp = maxR * (0.012f + clampedEnergy * 0.038f) * activity
-        outerPath.reset()
-        innerPath.reset()
-        val innerBaseR = maxR * (0.77f + clampedEnergy * 0.018f * activity)
+        drawPath(
+            path = outerPath,
+            brush = ribbonBrush,
+            alpha = outerAlpha.coerceIn(0f, 0.72f),
+            style = Stroke(
+                width = (1.0.dp.toPx() + smoothBass * 0.6.dp.toPx()),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+        drawPath(
+            path = innerPath,
+            brush = ribbonBrush,
+            alpha = innerAlpha.coerceIn(0f, 0.86f),
+            style = Stroke(
+                width = (1.4.dp.toPx() + smoothBass * 0.8.dp.toPx()),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+    }
+}
 
-        for (i in 0..samples) {
-            val theta = (i.toFloat() / samples.toFloat()) * (2f * PI).toFloat()
-            val w1 = sin(theta * 5f + activePhase).toFloat()
-            val w2 = 0.30f * cos(theta * 3f - activePhase * 0.9f).toFloat()
-            val rOuter = (baseRingR + (w1 + w2) * waveAmp).coerceAtMost(maxR * 0.98f)
-            val ox = center.x + cos(theta) * rOuter
-            val oy = center.y + sin(theta) * rOuter
+/**
+ * Samples a rounded-rectangle perimeter uniformly by arc length and applies smooth normal-axis
+ * harmonic ripples fitted with quadratic Bezier curves so corners never clip or look faceted.
+ */
+private fun buildRoundedRectWavePath(
+    target: Path,
+    center: Offset,
+    halfSize: Float,
+    cornerRadius: Float,
+    amplitudePx: Float,
+    phaseRad: Float,
+    lobesA: Int,
+    lobesB: Int,
+    samples: Int
+) {
+    target.reset()
+    val r = cornerRadius.coerceIn(0f, halfSize)
+    val straightHalf = (halfSize - r).coerceAtLeast(0f)
+    val straightLen = straightHalf * 2f
+    val arcLen = (PI * 0.5).toFloat() * r
+    val perimeter = (4f * straightLen + 4f * arcLen).coerceAtLeast(1f)
+    val twoPi = (2.0 * PI).toFloat()
 
-            val iw = sin(theta * 4f - activePhase * 1.1f).toFloat() * (waveAmp * 0.45f)
-            val rInner = (innerBaseR + iw).coerceAtMost(maxR * 0.94f)
-            val ix = center.x + cos(theta) * rInner
-            val iy = center.y + sin(theta) * rInner
+    val xs = FloatArray(samples)
+    val ys = FloatArray(samples)
 
-            if (i == 0) {
-                outerPath.moveTo(ox, oy)
-                innerPath.moveTo(ix, iy)
-            } else {
-                outerPath.lineTo(ox, oy)
-                innerPath.lineTo(ix, iy)
+    for (i in 0 until samples) {
+        val t = i.toFloat() / samples.toFloat()
+        var s = t * perimeter
+        var px: Float
+        var py: Float
+        var nx: Float
+        var ny: Float
+
+        when {
+            // Top edge (left -> right)
+            s < straightLen -> {
+                px = center.x - straightHalf + s
+                py = center.y - halfSize
+                nx = 0f
+                ny = -1f
+            }
+            // Top-right corner
+            s < straightLen + arcLen -> {
+                val u = (s - straightLen) / arcLen.coerceAtLeast(1e-4f)
+                val angle = -PI.toFloat() * 0.5f + u * (PI.toFloat() * 0.5f)
+                nx = cos(angle)
+                ny = sin(angle)
+                px = center.x + straightHalf + nx * r
+                py = center.y - straightHalf + ny * r
+            }
+            // Right edge (top -> bottom)
+            s < 2f * straightLen + arcLen -> {
+                val u = s - (straightLen + arcLen)
+                px = center.x + halfSize
+                py = center.y - straightHalf + u
+                nx = 1f
+                ny = 0f
+            }
+            // Bottom-right corner
+            s < 2f * straightLen + 2f * arcLen -> {
+                val u = (s - (2f * straightLen + arcLen)) / arcLen.coerceAtLeast(1e-4f)
+                val angle = u * (PI.toFloat() * 0.5f)
+                nx = cos(angle)
+                ny = sin(angle)
+                px = center.x + straightHalf + nx * r
+                py = center.y + straightHalf + ny * r
+            }
+            // Bottom edge (right -> left)
+            s < 3f * straightLen + 2f * arcLen -> {
+                val u = s - (2f * straightLen + 2f * arcLen)
+                px = center.x + straightHalf - u
+                py = center.y + halfSize
+                nx = 0f
+                ny = 1f
+            }
+            // Bottom-left corner
+            s < 3f * straightLen + 3f * arcLen -> {
+                val u = (s - (3f * straightLen + 2f * arcLen)) / arcLen.coerceAtLeast(1e-4f)
+                val angle = PI.toFloat() * 0.5f + u * (PI.toFloat() * 0.5f)
+                nx = cos(angle)
+                ny = sin(angle)
+                px = center.x - straightHalf + nx * r
+                py = center.y + straightHalf + ny * r
+            }
+            // Left edge (bottom -> top)
+            s < 4f * straightLen + 3f * arcLen -> {
+                val u = s - (3f * straightLen + 3f * arcLen)
+                px = center.x - halfSize
+                py = center.y + straightHalf - u
+                nx = -1f
+                ny = 0f
+            }
+            // Top-left corner
+            else -> {
+                val u = (s - (4f * straightLen + 3f * arcLen)) / arcLen.coerceAtLeast(1e-4f)
+                val angle = PI.toFloat() + u * (PI.toFloat() * 0.5f)
+                nx = cos(angle)
+                ny = sin(angle)
+                px = center.x - straightHalf + nx * r
+                py = center.y - straightHalf + ny * r
             }
         }
-        outerPath.close()
-        innerPath.close()
 
-        val ribbonAlpha = ((if (palette.isDark) 0.28f else 0.22f) + clampedEnergy * 0.18f) * activity
-        if (ribbonAlpha > 0.02f) {
-            drawPath(
-                path = outerPath,
-                brush = Brush.sweepGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = ribbonAlpha),
-                        palette.primary.copy(alpha = ribbonAlpha * 0.38f),
-                        palette.highlight.copy(alpha = ribbonAlpha * 0.72f),
-                        accentColor.copy(alpha = ribbonAlpha * 0.28f),
-                        accentColor.copy(alpha = ribbonAlpha)
-                    ),
-                    center = center
-                ),
-                style = Stroke(width = (1.3.dp.toPx() + clampedEnergy * 0.9.dp.toPx()), cap = StrokeCap.Round)
-            )
-            drawPath(
-                path = innerPath,
-                color = palette.highlight.copy(alpha = ribbonAlpha * 0.45f),
-                style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round)
-            )
-        }
+        val wave = (
+            sin(twoPi * lobesA * t + phaseRad) * 0.65f +
+                cos(twoPi * lobesB * t - phaseRad * 1.1f) * 0.35f
+            ) * amplitudePx
+        xs[i] = px + nx * wave
+        ys[i] = py + ny * wave
     }
+
+    // Closed quadratic midpoint spline for silky smooth curvature across every edge & corner
+    val startMidX = (xs[samples - 1] + xs[0]) * 0.5f
+    val startMidY = (ys[samples - 1] + ys[0]) * 0.5f
+    target.moveTo(startMidX, startMidY)
+    for (i in 0 until samples) {
+        val next = (i + 1) % samples
+        val midX = (xs[i] + xs[next]) * 0.5f
+        val midY = (ys[i] + ys[next]) * 0.5f
+        target.quadraticTo(xs[i], ys[i], midX, midY)
+    }
+    target.close()
 }
 
 @Composable

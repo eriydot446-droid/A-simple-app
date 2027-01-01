@@ -38,8 +38,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -51,13 +56,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -75,6 +83,7 @@ import com.example.ui.HydrogenViewModel
 import com.example.ui.components.GlassCapsule
 import com.example.ui.components.InnerEdgeBassVisualizer
 import com.example.ui.components.IvoryAtmosphereBackground
+import com.example.ui.components.LoopModeSheet
 import com.example.ui.components.MagneticDock
 import com.example.ui.components.MagneticNavRail
 import com.example.ui.components.MiniPlayerGlassCapsule
@@ -119,7 +128,9 @@ class MainActivity : ComponentActivity() {
                             it.settings.appThemeMode,
                             it.settings.accentTheme,
                             it.settings.hapticsEnabled,
-                            it.artworkAccentArgb
+                            it.artworkAccentArgb,
+                            it.settings.customAccentArgb,
+                            it.settings.matchAlbumArtColor
                         )
                     }
                     .distinctUntilChanged()
@@ -129,7 +140,9 @@ class MainActivity : ComponentActivity() {
                         settings.appThemeMode,
                         settings.accentTheme,
                         settings.hapticsEnabled,
-                        artworkAccentArgb
+                        artworkAccentArgb,
+                        settings.customAccentArgb,
+                        settings.matchAlbumArtColor
                     )
                 }
             )
@@ -137,7 +150,9 @@ class MainActivity : ComponentActivity() {
                 themeMode = themeConfig[0] as com.example.data.AppThemeMode,
                 themeAccent = themeConfig[1] as com.example.data.ThemeAccent,
                 hapticsEnabled = themeConfig[2] as Boolean,
-                dynamicAccentArgb = themeConfig[3] as Int?
+                dynamicAccentArgb = themeConfig[3] as Int?,
+                customAccentArgb = themeConfig[4] as Int?,
+                matchAlbumArt = themeConfig[5] as Boolean
             ) {
                 HydrogenApp(
                     viewModel = hydrogenViewModel,
@@ -421,25 +436,49 @@ fun HydrogenApp(
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize()
     ) {
+        val density = LocalDensity.current
         val isExpanded = maxWidth >= 840.dp
+        val navBarInsetDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        var measuredBottomChromePx by remember { mutableIntStateOf(0) }
+        val measuredBottomChromeDp = with(density) { measuredBottomChromePx.toDp() }
+        // Exact clearance matching live measured dock + mini-player + system nav bar (+ 24.dp breathing buffer)
+        val fallbackBottomDp = when {
+            isExpanded && showMiniPlayer -> 116.dp + navBarInsetDp
+            isExpanded -> 40.dp + navBarInsetDp
+            showMiniPlayer -> 196.dp + navBarInsetDp
+            else -> 112.dp + navBarInsetDp
+        }
         val contentBottomPadding = when {
-            isExpanded -> 40.dp
-            showMiniPlayer -> 182.dp
-            else -> 114.dp
+            isExpanded && !showMiniPlayer -> 40.dp + navBarInsetDp
+            !showChromeDock && !showMiniPlayer -> 28.dp + navBarInsetDp
+            measuredBottomChromePx > 0 -> maxOf(measuredBottomChromeDp + 24.dp, fallbackBottomDp)
+            else -> fallbackBottomDp
         }
 
         if (!isVideoPlayingNow) {
             IvoryAtmosphereBackground(
                 ambientTint = palette.highlight.copy(
-                    alpha = if (palette.isDark) 0.16f else 0.22f
+                    alpha = if (palette.isDark) 0.14f else 0.18f
                 ),
                 secondaryTint = if (state.artworkAccentArgb != null && state.settings.albumArtHaloEnabled) {
-                    adaptiveAccent.copy(alpha = if (palette.isDark) 0.18f else 0.14f)
+                    adaptiveAccent.copy(alpha = if (palette.isDark) 0.14f else 0.10f)
                 } else {
                     null
                 },
                 isPlaying = state.isPlaying,
                 bassEnergyFlow = viewModel.bassEnergyFlow
+            )
+        }
+
+        // Horizon Dual-Pulse sits behind ALL screens, buttons, mini-player, and dock so controls float above it
+        if (state.hasPlayedOpening && !state.isInPipMode) {
+            InnerEdgeBassVisualizer(
+                energy = state.bassEnergy,
+                enabled = state.settings.edgeLightingEnabled,
+                intensityPreset = state.settings.edgeIntensity,
+                isPlaying = state.isPlaying,
+                colorMode = state.settings.visualizerColor,
+                energyFlow = viewModel.bassEnergyFlow
             )
         }
 
@@ -542,6 +581,8 @@ fun HydrogenApp(
                             onSkipPrevious = viewModel::skipPrevious,
                             onToggleShuffle = viewModel::toggleShuffle,
                             onCycleRepeat = viewModel::cycleRepeatMode,
+                            onOpenLoopSheet = { viewModel.setShowLoopSheet(true) },
+                            onAddTrackToLoop = viewModel::addTrackToLoop,
                             onToggleFavorite = viewModel::toggleFavorite,
                             onToggleEdgeLighting = viewModel::toggleEdgeLighting,
                             onSetMusicSpeed = { spd -> viewModel.setPlaybackSpeedForType(isVideo = false, speed = spd) },
@@ -556,8 +597,6 @@ fun HydrogenApp(
                             onResetLyricsOffset = viewModel::resetLyricsOffset,
                             onSetLyricsTextSize = viewModel::setLyricsTextSize,
                             onPickLrcFile = { runCatching { lrcPickerLauncher.launch(arrayOf("text/*", "application/octet-stream")) } },
-                            onToggleAbLoop = viewModel::toggleAbLoopPoint,
-                            onClearAbLoop = viewModel::clearAbLoop,
                             onMoveQueueItem = viewModel::moveQueueItem,
                             onRemoveFromQueue = viewModel::removeFromQueue,
                             onClearQueue = viewModel::clearQueue,
@@ -673,7 +712,8 @@ fun HydrogenApp(
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .onSizeChanged { sz -> measuredBottomChromePx = sz.height },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         AnimatedVisibility(
@@ -682,20 +722,23 @@ fun HydrogenApp(
                             exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
                         ) {
                             state.activeMedia?.let { active ->
-                                MiniPlayerGlassCapsule(
-                                    media = active,
-                                    isPlaying = state.isPlaying,
-                                    progress = state.currentProgress,
-                                    bassEnergy = state.bassEnergy,
-                                    onOpen = viewModel::openActiveMediaPlayer,
-                                    onTogglePlay = viewModel::togglePlayPause,
-                                    onNext = viewModel::skipNext,
-                                    onPrevious = viewModel::skipPrevious,
-                                    onDismiss = viewModel::dismissMiniPlayer,
-                                    positionFlow = viewModel.positionFlow,
-                                    durationMs = state.durationMs.coerceAtLeast(active.durationMs),
-                                    bassEnergyFlow = viewModel.bassEnergyFlow
-                                )
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    MiniPlayerGlassCapsule(
+                                        media = active,
+                                        isPlaying = state.isPlaying,
+                                        progress = state.currentProgress,
+                                        bassEnergy = state.bassEnergy,
+                                        onOpen = viewModel::openActiveMediaPlayer,
+                                        onTogglePlay = viewModel::togglePlayPause,
+                                        onNext = viewModel::skipNext,
+                                        onPrevious = viewModel::skipPrevious,
+                                        onDismiss = viewModel::dismissMiniPlayer,
+                                        positionFlow = viewModel.positionFlow,
+                                        durationMs = state.durationMs.coerceAtLeast(active.durationMs),
+                                        bassEnergyFlow = viewModel.bassEnergyFlow
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
                             }
                         }
                         MagneticDock(
@@ -709,6 +752,7 @@ fun HydrogenApp(
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
                             .padding(bottom = 20.dp)
+                            .onSizeChanged { sz -> measuredBottomChromePx = sz.height + with(density) { 20.dp.roundToPx() } }
                     ) {
                         state.activeMedia?.let { active ->
                             MiniPlayerGlassCapsule(
@@ -802,7 +846,6 @@ fun HydrogenApp(
                 onSetThemeMode = viewModel::setThemeMode,
                 onSetThemeAccent = viewModel::setThemeAccent,
                 onSetAppIconStyle = viewModel::setAppIconStyle,
-                onReplayOpening = viewModel::replayOpeningAnimation,
                 onToggleEdgeLighting = viewModel::toggleEdgeLighting,
                 onSetEdgeLightIntensity = viewModel::setEdgeLightIntensity,
                 onSetEqPreset = viewModel::setEqPreset,
@@ -820,7 +863,9 @@ fun HydrogenApp(
                 onSetVisualizerColorMode = viewModel::setVisualizerColorMode,
                 onToggleAutoResumeOnHeadset = viewModel::toggleAutoResumeOnHeadset,
                 onToggleHaptics = viewModel::toggleHapticsEnabled,
-                onToggleAlbumArtHalo = viewModel::toggleAlbumArtHaloEnabled
+                onToggleAlbumArtHalo = viewModel::toggleAlbumArtHaloEnabled,
+                onSetCustomAccentArgb = viewModel::setCustomAccentArgb,
+                onToggleMatchAlbumArtColor = viewModel::toggleMatchAlbumArtColor
             )
         }
 
@@ -876,19 +921,17 @@ fun HydrogenApp(
             )
         }
 
-        // Strictly-inner bass-reactive visualizer hugging all four rounded display corners
-        if (state.hasPlayedOpening && !state.isInPipMode) {
-            InnerEdgeBassVisualizer(
-                energy = state.bassEnergy,
-                enabled = state.settings.edgeLightingEnabled,
-                intensityPreset = state.settings.edgeIntensity,
-                isPlaying = state.isPlaying,
-                colorMode = state.settings.visualizerColor,
-                energyFlow = viewModel.bassEnergyFlow
+        if (state.showLoopSheet) {
+            LoopModeSheet(
+                state = state,
+                onDismiss = { viewModel.setShowLoopSheet(false) },
+                onSelectMode = { mode, ids, start -> viewModel.setLoopMode(mode, ids, start) },
+                onSetRepeatLimit = viewModel::setLoopRepeatLimit,
+                onSaveAsPlaylist = viewModel::saveLoopAsPlaylist
             )
         }
 
-        // One-time choreographed Hydrogen opening animation overlay (also replayable from Settings)
+        // One-time choreographed Hydrogen opening animation overlay
         if (!state.hasPlayedOpening && !state.isInPipMode) {
             OpeningAnimationOverlay(
                 onFinished = viewModel::markOpeningPlayed,

@@ -18,6 +18,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,6 +66,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -761,6 +765,114 @@ fun HydrogenEmblemMark(
                 size = Size(w * 0.88f, h * 0.36f),
                 style = Stroke(width = stroke * 0.6f, cap = StrokeCap.Round)
             )
+        }
+    }
+}
+
+/**
+ * Vertical frosted glass capsule hosting 3 small animated Hydrogen emblem logos stacked vertically.
+ * Replaces the standard settings gear with a signature animated three-dot brand control.
+ */
+@Composable
+fun HydrogenTripleSettingsCapsule(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "Settings",
+    testTag: String = "home_settings_button"
+) {
+    val palette = LocalHydrogenPalette.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val reducedMotion = rememberReducedMotion()
+    val interaction = remember { MutableInteractionSource() }
+    val scope = rememberCoroutineScope()
+
+    val infinite = if (!reducedMotion) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "triple_logo_wave")
+    } else {
+        null
+    }
+    val wavePhase = infinite?.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * Math.PI).toFloat(),
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(durationMillis = 2600, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart
+        ),
+        label = "triple_logo_phase"
+    )
+    val tapPulse = remember {
+        listOf(
+            androidx.compose.animation.core.Animatable(1f),
+            androidx.compose.animation.core.Animatable(1f),
+            androidx.compose.animation.core.Animatable(1f)
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .size(width = 48.dp, height = 56.dp)
+            .pressSpring(interaction, pressedScale = 0.90f)
+            .testTag(testTag)
+            .semantics {
+                this.contentDescription = contentDescription
+                this.role = androidx.compose.ui.semantics.Role.Button
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = {
+                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    if (!reducedMotion) {
+                        tapPulse.forEachIndexed { idx, anim ->
+                            scope.launch {
+                                kotlinx.coroutines.delay(idx * 55L)
+                                anim.snapTo(1.38f)
+                                anim.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = androidx.compose.animation.core.spring(
+                                        dampingRatio = 0.44f,
+                                        stiffness = 380f
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    onClick()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        GlassCapsule(
+            modifier = Modifier.size(width = 30.dp, height = 50.dp),
+            shape = RoundedCornerShape(50),
+            elevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 5.dp),
+                verticalArrangement = Arrangement.SpaceEvenly,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                for (i in 0 until 3) {
+                    val phase = (wavePhase?.value ?: 0f) - i * 0.9f
+                    val breath = if (reducedMotion) 1f else 0.88f + 0.14f * (0.5f + 0.5f * kotlin.math.sin(phase.toDouble()).toFloat())
+                    val alphaAnim = if (reducedMotion) 0.92f else 0.62f + 0.36f * (0.5f + 0.5f * kotlin.math.sin(phase.toDouble()).toFloat())
+                    HydrogenEmblemMark(
+                        strokeColor = if (palette.isDark) palette.primary else palette.deepAccent,
+                        highlightColor = palette.highlight,
+                        ringProgress = 1f,
+                        modifier = Modifier
+                            .size(12.dp)
+                            .graphicsLayer {
+                                val s = breath * tapPulse[i].value
+                                scaleX = s
+                                scaleY = s
+                                alpha = alphaAnim
+                            }
+                    )
+                }
+            }
         }
     }
 }

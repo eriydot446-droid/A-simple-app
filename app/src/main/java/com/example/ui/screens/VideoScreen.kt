@@ -83,6 +83,7 @@ import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -316,12 +317,12 @@ private fun VideoLibraryView(
                 .fillMaxSize()
                 .statusBarsPadding(),
             contentPadding = PaddingValues(
-                start = 24.dp,
-                end = 24.dp,
-                top = 18.dp,
+                start = 20.dp,
+                end = 20.dp,
+                top = 16.dp,
                 bottom = contentBottomPadding
             ),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item(key = "video_header") {
                 Row(
@@ -473,35 +474,70 @@ private fun VideoLibraryView(
                 }
 
                 item(key = "video_filters") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SubtleTagChip(
-                                label = stringResource(R.string.filter_all),
-                                selected = state.videoBrowseMode == VideoBrowseMode.ALL,
-                                onClick = { onBrowseModeChange(VideoBrowseMode.ALL) },
-                                testTag = "video_filter_all"
-                            )
-                            SubtleTagChip(
-                                label = stringResource(R.string.filter_favorites),
-                                selected = state.videoBrowseMode == VideoBrowseMode.FAVORITES,
-                                onClick = { onBrowseModeChange(VideoBrowseMode.FAVORITES) },
-                                testTag = "video_filter_favorites"
-                            )
-                            SubtleTagChip(
-                                label = "Folders",
-                                selected = state.videoBrowseMode == VideoBrowseMode.FOLDERS,
-                                onClick = { onBrowseModeChange(VideoBrowseMode.FOLDERS) },
-                                testTag = "video_filter_folders"
-                            )
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(LibrarySortMode.entries, key = { "vsort_${it.name}" }) { mode ->
+                    var showSortMenu by remember { mutableStateOf(false) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            item {
                                 SubtleTagChip(
-                                    label = mode.label,
-                                    selected = state.settings.videoSort == mode,
-                                    onClick = { onVideoSortChange(mode) },
-                                    testTag = "video_sort_${mode.name.lowercase()}"
+                                    label = stringResource(R.string.filter_all),
+                                    selected = state.videoBrowseMode == VideoBrowseMode.ALL,
+                                    onClick = { onBrowseModeChange(VideoBrowseMode.ALL) },
+                                    testTag = "video_filter_all"
                                 )
+                            }
+                            item {
+                                SubtleTagChip(
+                                    label = stringResource(R.string.filter_favorites),
+                                    selected = state.videoBrowseMode == VideoBrowseMode.FAVORITES,
+                                    onClick = { onBrowseModeChange(VideoBrowseMode.FAVORITES) },
+                                    testTag = "video_filter_favorites"
+                                )
+                            }
+                            item {
+                                SubtleTagChip(
+                                    label = "Folders",
+                                    selected = state.videoBrowseMode == VideoBrowseMode.FOLDERS,
+                                    onClick = { onBrowseModeChange(VideoBrowseMode.FOLDERS) },
+                                    testTag = "video_filter_folders"
+                                )
+                            }
+                        }
+                        Box {
+                            GlassIconCapsule(
+                                icon = Icons.Rounded.Sort,
+                                contentDescription = "Sort videos",
+                                onClick = { showSortMenu = true },
+                                testTag = "video_sort_button",
+                                iconSize = 20.dp
+                            )
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                                containerColor = palette.card
+                            ) {
+                                LibrarySortMode.entries.forEach { mode ->
+                                    val selected = state.settings.videoSort == mode
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = mode.label,
+                                                color = if (selected) palette.deepAccent else palette.ink
+                                            )
+                                        },
+                                        onClick = {
+                                            showSortMenu = false
+                                            onVideoSortChange(mode)
+                                        },
+                                        modifier = Modifier.testTag("video_sort_${mode.name.lowercase()}")
+                                    )
+                                }
                             }
                         }
                     }
@@ -635,19 +671,19 @@ private fun VideoLibraryCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onPlay),
-        shape = RoundedCornerShape(28.dp),
-        elevation = 10.dp
+        shape = RoundedCornerShape(24.dp),
+        elevation = 8.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .aspectRatio(16f / 8.6f)
             ) {
                 MediaArtwork(
                     artworkPath = video.artworkPath,
                     contentDescription = video.title,
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -655,14 +691,14 @@ private fun VideoLibraryCard(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.35f))
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f))
                             )
                         )
                 )
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(56.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(VideoGlassFill),
                     contentAlignment = Alignment.Center
@@ -671,13 +707,13 @@ private fun VideoLibraryCard(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = "Play video",
                         tint = palette.highlight,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(12.dp)
+                        .padding(10.dp)
                         .clip(RoundedCornerShape(50))
                         .background(VideoGlassFill)
                         .padding(horizontal = 10.dp, vertical = 4.dp)
@@ -692,21 +728,24 @@ private fun VideoLibraryCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                    .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
                         text = video.title,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         color = palette.ink,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${video.displayFolder} · ${video.artist}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted,
+                        color = palette.inkSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -715,8 +754,8 @@ private fun VideoLibraryCard(
                     Icon(
                         imageVector = if (video.isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
                         contentDescription = "Favorite",
-                        tint = if (video.isFavorite) palette.deepAccent else palette.inkMuted,
-                        modifier = Modifier.size(20.dp)
+                        tint = if (video.isFavorite) palette.deepAccent else palette.inkSecondary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 Box {
@@ -724,8 +763,8 @@ private fun VideoLibraryCard(
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = "Video options",
-                            tint = palette.inkMuted,
-                            modifier = Modifier.size(20.dp)
+                            tint = palette.inkSecondary,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     DropdownMenu(

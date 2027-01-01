@@ -50,6 +50,7 @@ import com.example.data.EqPreset
 import com.example.data.SubtitleSizeOption
 import com.example.ui.HydrogenUiState
 import com.example.ui.components.GlassCapsule
+import com.example.ui.components.InteractiveEqCurve
 import com.example.ui.components.SubtleTagChip
 import com.example.ui.theme.LocalHydrogenPalette
 import androidx.compose.material.icons.rounded.Share
@@ -135,50 +136,12 @@ fun AudioEqualizerSheet(
                 }
             }
 
-            // Custom Band Sliders
+            // Interactive glowing Bezier EQ curve
             if (state.eqBands.isNotEmpty()) {
-                GlassCapsule(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    elevation = 4.dp
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        state.eqBands.forEach { band ->
-                            val db = band.levelMb / 100f
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = band.label,
-                                    style = TabularTimestampStyle,
-                                    color = palette.inkSecondary,
-                                    modifier = Modifier.fillMaxWidth(0.20f)
-                                )
-                                Slider(
-                                    value = band.levelMb.toFloat(),
-                                    onValueChange = { onSetBandLevel(band.index, it.roundToInt()) },
-                                    valueRange = band.minMb.toFloat()..band.maxMb.toFloat(),
-                                    colors = sliderColors,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "%+.0f dB".format(db),
-                                    style = TabularTimestampStyle,
-                                    color = palette.deepAccent,
-                                    textAlign = TextAlign.End,
-                                    modifier = Modifier.fillMaxWidth(0.18f)
-                                )
-                            }
-                        }
-                    }
-                }
+                InteractiveEqCurve(
+                    bands = state.eqBands,
+                    onSetBandLevel = onSetBandLevel
+                )
             }
 
             HorizontalDivider(color = palette.divider.copy(alpha = 0.6f))

@@ -37,6 +37,8 @@ fun HydrogenTheme(
     themeAccent: ThemeAccent = ThemeAccent.CHAMPAGNE,
     hapticsEnabled: Boolean = true,
     dynamicAccentArgb: Int? = null,
+    customAccentArgb: Int? = null,
+    matchAlbumArt: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val isOled = themeMode == AppThemeMode.OLED
@@ -49,7 +51,9 @@ fun HydrogenTheme(
         isDark = useDark,
         accent = themeAccent,
         isOled = isOled,
-        dynamicAccentArgb = dynamicAccentArgb
+        dynamicAccentArgb = dynamicAccentArgb,
+        customAccentArgb = customAccentArgb,
+        matchAlbumArt = matchAlbumArt
     )
     val morphSpec = tween<androidx.compose.ui.graphics.Color>(durationMillis = 440, easing = FastOutSlowInEasing)
     val bg by animateColorAsState(target.background, morphSpec, label = "theme_bg")

@@ -105,13 +105,35 @@ private data class AccentTriplet(
 
 private fun deriveDynamicTriplet(argb: Int?): AccentTriplet {
     if (argb == null) return AccentTriplet(ChampagneGold, LuminousChampagne, AntiqueBronze)
+    return deriveCustomTriplet(argb)
+}
+
+private fun deriveCustomTriplet(argb: Int): AccentTriplet {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(argb, hsv)
     val hue = hsv[0]
-    val sat = hsv[1].coerceIn(0.30f, 0.72f)
-    val primary = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, 0.76f)))
-    val highlight = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, (sat * 0.62f).coerceIn(0.20f, 0.52f), 0.94f)))
-    val deep = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, (sat * 1.08f).coerceIn(0.36f, 0.80f), 0.52f)))
+    val rawSat = hsv[1]
+    val rawVal = hsv[2]
+    // Keep neutral/grayscale picks refined instead of washing out contrast
+    if (rawSat < 0.08f) {
+        val primary = Color(android.graphics.Color.HSVToColor(floatArrayOf(0f, 0f, rawVal.coerceIn(0.42f, 0.72f))))
+        val highlight = Color(android.graphics.Color.HSVToColor(floatArrayOf(0f, 0f, (rawVal + 0.24f).coerceIn(0.76f, 0.94f))))
+        val deep = Color(android.graphics.Color.HSVToColor(floatArrayOf(0f, 0f, (rawVal - 0.18f).coerceIn(0.28f, 0.50f))))
+        return AccentTriplet(primary, highlight, deep)
+    }
+    val sat = rawSat.coerceIn(0.22f, 0.92f)
+    val primaryVal = rawVal.coerceIn(0.56f, 0.88f)
+    val primary = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, sat, primaryVal)))
+    val highlight = Color(
+        android.graphics.Color.HSVToColor(
+            floatArrayOf(hue, (sat * 0.58f).coerceIn(0.16f, 0.62f), (primaryVal + 0.20f).coerceIn(0.84f, 0.98f))
+        )
+    )
+    val deep = Color(
+        android.graphics.Color.HSVToColor(
+            floatArrayOf(hue, (sat * 1.06f).coerceIn(0.28f, 0.94f), (primaryVal * 0.68f).coerceIn(0.32f, 0.58f))
+        )
+    )
     return AccentTriplet(primary, highlight, deep)
 }
 
@@ -125,25 +147,36 @@ private fun blendToward(base: Color, tint: Color, fraction: Float): Color {
     )
 }
 
-private fun accentTriplet(accent: ThemeAccent, dynamicAccentArgb: Int?): AccentTriplet = when (accent) {
-    ThemeAccent.CHAMPAGNE -> AccentTriplet(ChampagneGold, LuminousChampagne, AntiqueBronze)
-    ThemeAccent.ROSE_GOLD -> AccentTriplet(RoseGoldPrimary, RoseGoldHighlight, RoseGoldDeep)
-    ThemeAccent.VIOLET -> AccentTriplet(VioletPrimary, VioletHighlight, VioletDeep)
-    ThemeAccent.EMERALD -> AccentTriplet(EmeraldPrimary, EmeraldHighlight, EmeraldDeep)
-    ThemeAccent.SAPPHIRE -> AccentTriplet(SapphirePrimary, SapphireHighlight, SapphireDeep)
-    ThemeAccent.DYNAMIC -> deriveDynamicTriplet(dynamicAccentArgb)
+private fun accentTriplet(
+    accent: ThemeAccent,
+    dynamicAccentArgb: Int?,
+    customAccentArgb: Int?,
+    matchAlbumArt: Boolean
+): AccentTriplet = when {
+    matchAlbumArt && dynamicAccentArgb != null -> deriveCustomTriplet(dynamicAccentArgb)
+    customAccentArgb != null -> deriveCustomTriplet(customAccentArgb)
+    accent == ThemeAccent.CHAMPAGNE -> AccentTriplet(ChampagneGold, LuminousChampagne, AntiqueBronze)
+    accent == ThemeAccent.ROSE_GOLD -> AccentTriplet(RoseGoldPrimary, RoseGoldHighlight, RoseGoldDeep)
+    accent == ThemeAccent.VIOLET -> AccentTriplet(VioletPrimary, VioletHighlight, VioletDeep)
+    accent == ThemeAccent.EMERALD -> AccentTriplet(EmeraldPrimary, EmeraldHighlight, EmeraldDeep)
+    accent == ThemeAccent.SAPPHIRE -> AccentTriplet(SapphirePrimary, SapphireHighlight, SapphireDeep)
+    else -> deriveDynamicTriplet(dynamicAccentArgb)
 }
 
 fun buildHydrogenPalette(
     isDark: Boolean,
     accent: ThemeAccent,
     isOled: Boolean = false,
-    dynamicAccentArgb: Int? = null
+    dynamicAccentArgb: Int? = null,
+    customAccentArgb: Int? = null,
+    matchAlbumArt: Boolean = false
 ): HydrogenPalette {
-    val triplet = accentTriplet(accent, dynamicAccentArgb)
+    val effectiveCustom = (matchAlbumArt && dynamicAccentArgb != null) || customAccentArgb != null
+    val triplet = accentTriplet(accent, dynamicAccentArgb, customAccentArgb, matchAlbumArt)
     return if (isDark) {
         val bg = when {
             isOled -> OledBg
+            effectiveCustom -> blendToward(ObsidianBg, triplet.deep, 0.16f)
             accent == ThemeAccent.VIOLET -> Color(0xFF0A0712)
             accent == ThemeAccent.EMERALD -> Color(0xFF06110D)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFF070C17)
@@ -152,6 +185,7 @@ fun buildHydrogenPalette(
         }
         val surface = when {
             isOled -> OledSurface
+            effectiveCustom -> blendToward(ObsidianSurface, triplet.deep, 0.20f)
             accent == ThemeAccent.VIOLET -> Color(0xFF140F20)
             accent == ThemeAccent.EMERALD -> Color(0xFF0D1D17)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFF0E1729)
@@ -160,6 +194,7 @@ fun buildHydrogenPalette(
         }
         val card = when {
             isOled -> OledCard
+            effectiveCustom -> blendToward(ObsidianCard, triplet.deep, 0.22f)
             accent == ThemeAccent.VIOLET -> Color(0xFF1B152A)
             accent == ThemeAccent.EMERALD -> Color(0xFF132720)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFF142138)
@@ -168,6 +203,7 @@ fun buildHydrogenPalette(
         }
         val mist = when {
             isOled -> OledMist
+            effectiveCustom -> blendToward(ObsidianMist, triplet.primary, 0.22f)
             accent == ThemeAccent.VIOLET -> Color(0xFF241B36)
             accent == ThemeAccent.EMERALD -> Color(0xFF1A352C)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFF1C2E4C)
@@ -176,6 +212,7 @@ fun buildHydrogenPalette(
         }
         val divider = when {
             isOled -> Color(0xFF232328)
+            effectiveCustom -> blendToward(Color(0xFF342D25), triplet.primary, 0.24f)
             accent == ThemeAccent.VIOLET -> Color(0xFF2F2545)
             accent == ThemeAccent.EMERALD -> Color(0xFF204035)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFF223656)
@@ -196,15 +233,17 @@ fun buildHydrogenPalette(
             inkSecondary = Color(0xFFD4CCBE),
             inkMuted = Color(0xFF9E9689),
             divider = divider,
-            glassFillTop = card.copy(alpha = if (isOled) 0.92f else 0.84f),
-            glassFillBottom = surface.copy(alpha = if (isOled) 0.86f else 0.74f),
-            glassBorderTop = triplet.highlight.copy(alpha = 0.46f),
-            glassBorderMid = triplet.primary.copy(alpha = 0.30f),
+            // Slightly more translucent glass so Horizon Dual-Pulse glows visibly underneath buttons & dock
+            glassFillTop = card.copy(alpha = if (isOled) 0.80f else 0.72f),
+            glassFillBottom = surface.copy(alpha = if (isOled) 0.72f else 0.62f),
+            glassBorderTop = triplet.highlight.copy(alpha = 0.44f),
+            glassBorderMid = triplet.primary.copy(alpha = 0.28f),
             glassBorderBottom = Color(0x26FFFFFF),
             shadow = Color(0x66000000)
         )
     } else {
         val bg = when {
+            effectiveCustom -> blendToward(WarmIvory, triplet.highlight, 0.12f)
             accent == ThemeAccent.VIOLET -> Color(0xFFF8F6FC)
             accent == ThemeAccent.EMERALD -> Color(0xFFF3FAF7)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFFF3F7FD)
@@ -212,6 +251,7 @@ fun buildHydrogenPalette(
             else -> WarmIvory
         }
         val surface = when {
+            effectiveCustom -> blendToward(SoftCream, triplet.highlight, 0.16f)
             accent == ThemeAccent.VIOLET -> Color(0xFFF0EAF8)
             accent == ThemeAccent.EMERALD -> Color(0xFFE5F3ED)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFFE7EFFA)
@@ -219,6 +259,7 @@ fun buildHydrogenPalette(
             else -> SoftCream
         }
         val card = when {
+            effectiveCustom -> blendToward(AlabasterCard, triplet.highlight, 0.06f)
             accent == ThemeAccent.VIOLET -> Color(0xFFFDFBFF)
             accent == ThemeAccent.EMERALD -> Color(0xFFFAFEFC)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFFFAFCFF)
@@ -226,6 +267,7 @@ fun buildHydrogenPalette(
             else -> AlabasterCard
         }
         val mist = when {
+            effectiveCustom -> blendToward(ParchmentMist, triplet.highlight, 0.20f)
             accent == ThemeAccent.VIOLET -> Color(0xFFE6DCF3)
             accent == ThemeAccent.EMERALD -> Color(0xFFD5EAE1)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFFD8E5F6)
@@ -233,6 +275,7 @@ fun buildHydrogenPalette(
             else -> ParchmentMist
         }
         val divider = when {
+            effectiveCustom -> blendToward(SoftDivider, triplet.primary, 0.16f)
             accent == ThemeAccent.VIOLET -> Color(0xFFD6CBE6)
             accent == ThemeAccent.EMERALD -> Color(0xFFC1DDD1)
             accent == ThemeAccent.SAPPHIRE -> Color(0xFFC5D5EB)
@@ -253,15 +296,17 @@ fun buildHydrogenPalette(
             inkSecondary = WarmSlate,
             inkMuted = MutedTaupe,
             divider = divider,
-            glassFillTop = card.copy(alpha = 0.88f),
-            glassFillBottom = Color.White.copy(alpha = 0.74f),
-            glassBorderTop = Color.White.copy(alpha = 0.96f),
-            glassBorderMid = triplet.primary.copy(alpha = 0.34f),
-            glassBorderBottom = Color.White.copy(alpha = 0.58f),
-            shadow = when (accent) {
-                ThemeAccent.VIOLET -> Color(0x1C2B124C)
-                ThemeAccent.EMERALD -> Color(0x1C0E4230)
-                ThemeAccent.SAPPHIRE -> Color(0x1C143466)
+            // Translucent frosted ivory glass so buttons & dock visibly float on top of Horizon Dual-Pulse
+            glassFillTop = card.copy(alpha = 0.78f),
+            glassFillBottom = Color.White.copy(alpha = 0.62f),
+            glassBorderTop = Color.White.copy(alpha = 0.94f),
+            glassBorderMid = triplet.primary.copy(alpha = 0.32f),
+            glassBorderBottom = Color.White.copy(alpha = 0.52f),
+            shadow = when {
+                effectiveCustom -> triplet.deep.copy(alpha = 0.12f)
+                accent == ThemeAccent.VIOLET -> Color(0x1C2B124C)
+                accent == ThemeAccent.EMERALD -> Color(0x1C0E4230)
+                accent == ThemeAccent.SAPPHIRE -> Color(0x1C143466)
                 else -> SoftWarmShadow
             }
         )
